@@ -66,8 +66,10 @@ html[lang="en"]
           | &#32;The editorial board has been told by mail (#{@mailed['to']}).
     - unless @decided
       div.notice.warn
-        | Accepting or rejecting records the decision once, with your comment, and
-        |  mails it to the editorial board. It cannot be undone from this page.
+        | Accepting or rejecting records the decision with your comment and mails it to
+        |  the editorial board. A decision can be changed within #{@review['redecide_days']}
+        |  days — each change is kept in the record and in the mail — and after that a
+        |  revised paper has to be a new version.
         br
         | The decision is for this deposited version. If the authors revise the
         |  paper they can submit a new version, which comes back for review with its
@@ -124,9 +126,24 @@ html[lang="en"]
           - if @review['comment']
             blockquote
               = @review['comment']
-        - else
+        / Not an elsif of the block above: a decided review shows its decision AND
+        / offers to change it, and an elsif made the offer unreachable.
+        - if @review['status'] != 'pending' && @review['can_redecide']
+          form action="/editor/#{@review['token']}/#{@review['doi']}" method="post"
+            input type="hidden" name="replace" value="1"
+            label for="comment"
+              strong
+                | Change this decision (replaces #{@review['status']}, which stays in the history)
+            textarea#comment name="comment" placeholder="Why the decision has changed."
+            div.buttons
+              - unless @review['status'] == 'accepted'
+                button.btn.btn-accept type="submit" name="decision" value="accept"
+                  | Accept after all
+              button.btn.btn-reject type="submit" name="decision" value="reject"
+                | Reject after all
+        - elsif @review['status'] != 'pending'
           p
-            | This review is no longer open.
+            | This review is no longer open: #{@review['redecide_reason']}.
         p
           | This decision covers the version above. A revised paper can be submitted
           |  as a new version, and it is reviewed on its own.

@@ -162,9 +162,10 @@ class BHXIV < Sinatra::Base
       raise CommandError, "xiv-publish did not return JSON: #{e.message}"
     end
 
-    def review_decision_mail(token, decision, comment, base_url)
+    def review_decision_mail(token, decision, comment, base_url, replace: false)
       command = ['xiv-publish', 'review-decide', token.to_s, decision.to_s,
                  '--comment', comment.to_s, '--base-url', base_url.to_s]
+      command << '--replace' if replace
       # An acceptance is also a public fact: when a ledger repository is configured
       # the tool records it there in the same call, so the page cannot report an
       # acceptance that the ledger never heard about.
@@ -521,7 +522,8 @@ class BHXIV < Sinatra::Base
       @error = 'A decision has to be one of accept or reject.'
       halt slim(:editor)
     end
-    decided, code = review_decision_mail(@review['token'], decision, comment, base_url)
+    decided, code = review_decision_mail(@review['token'], decision, comment, base_url,
+                                         replace: params[:replace].to_s == '1')
     case code
     when 0
       # The decided row replaces the stale one, so the page shows the status it just
@@ -540,7 +542,9 @@ class BHXIV < Sinatra::Base
       @error = 'This paper was already decided; a decision is taken once.'
       @review = review_for(params[:hash], doi) || @review
     else
-      @error = 'The decision could not be recorded.'
+      @error = 'The decision could not be recorded: ' \
+               'it is either already decided or past the window for changing it.'
+      @review = review_for(params[:hash], doi) || @review
     end
     slim :editor
   end
