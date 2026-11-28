@@ -524,9 +524,11 @@ class BHXIV < Sinatra::Base
     decided, code = review_decision_mail(@review['token'], decision, comment, base_url)
     case code
     when 0
-      # The decided row replaces the stale one, so the page shows the status it
-      # just recorded rather than the "pending" it was rendered from.
-      @review = decided
+      # The decided row replaces the stale one, so the page shows the status it just
+      # recorded rather than the "pending" it was rendered from -- but it has to be a
+      # whole review: the token and the DOI are what the page's own links are built
+      # from, and a summary without them renders /editor//pdf.
+      @review = decided['review'] || @review.merge(decided)
       @decided = { 'status' => decided['status'], 'decided_at' => decided['decided_at'] }
       mail = decided['mail'] || {}
       if mail['error']
