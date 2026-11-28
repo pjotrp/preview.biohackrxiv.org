@@ -163,10 +163,14 @@ class BHXIV < Sinatra::Base
     end
 
     def review_decision_mail(token, decision, comment, base_url)
-      stdout, stderr, status = Open3.capture3(
-        'xiv-publish', 'review-decide', token.to_s, decision.to_s,
-        '--comment', comment.to_s, '--base-url', base_url.to_s
-      )
+      command = ['xiv-publish', 'review-decide', token.to_s, decision.to_s,
+                 '--comment', comment.to_s, '--base-url', base_url.to_s]
+      # An acceptance is also a public fact: when a ledger repository is configured
+      # the tool records it there in the same call, so the page cannot report an
+      # acceptance that the ledger never heard about.
+      ledger = ENV['LEDGER_PATH'].to_s.strip
+      command += ['--ledger', ledger] if !ledger.empty?
+      stdout, stderr, status = Open3.capture3(*command)
       $logger.debug(stderr)
       # 3 is "already decided", which is a refusal rather than a failure of the
       # command, and the page has to tell the two apart.
