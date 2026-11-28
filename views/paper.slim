@@ -65,6 +65,10 @@ html[lang="en"]
         | — #{@notified['to']} at #{@notified['at']}.
         br
         | Subject: #{@notified['subject']}
+        / T E S T I N G   A I D.  The editor link belongs in the mailed request,
+        / not on a submitter's page: showing it here is convenient while the flow is
+        / being tried out, and must be removed (or put behind an environment check)
+        / before this is open to the public.
         - if @review && @review['url_path']
           br
           | Editor link (also in the mail):&#32;
