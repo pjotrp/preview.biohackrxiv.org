@@ -39,9 +39,15 @@ def system_log(cmd)
   end
 end
 
-# Run tests on startup
-system_log("cp -vau /bhxiv-gen-pdf/example /tmp/")
-system_log("cd /bhxiv-gen-pdf && ruby ./bin/gen-pdf --debug /tmp/example/logic")
+# Render an example once at start-up, to prove that pandoc and LaTeX are wired
+# up in this installation.  PREVIEW_SKIP_SELFTEST is for the test runner, which
+# loads this file from the source tree -- there the renderer path is still the
+# guix.scm placeholder, so the render would fail for a reason that says nothing
+# about the code under test.
+unless ENV['PREVIEW_SKIP_SELFTEST'] == '1'
+  system_log("cp -vau /bhxiv-gen-pdf/example /tmp/")
+  system_log("cd /bhxiv-gen-pdf && ruby ./bin/gen-pdf --debug /tmp/example/logic")
+end
 
 class BHXIV < Sinatra::Base
   helpers do
@@ -368,6 +374,23 @@ class BHXIV < Sinatra::Base
         'BioHackrXiv preview service'
       ]
       lines.compact.join("\n") + "\n"
+    end
+
+    # After a deposit the staged copy and the served one are done with.  Dropping
+    # this helper is how the first real deposit ended in a NoMethodError *after*
+    # the record had been published, so it keeps its own comment: nothing else
+    # ever removes a preview, and a failure here must not fail a good deposit.
+    def cleanup(id, pdf_path)
+      FileUtils.rm_rf("/tmp/#{id}")
+      # staged.json holds the absolute path the renderer wrote to
+      # (<workdir>/public/papers/<uuid>/paper.pdf), not the URL, so the directory
+      # to remove is its dirname -- as long as it really is inside public/.
+      served = File.dirname(pdf_path.to_s)
+      root = File.join(settings.public_folder, 'papers')
+      FileUtils.rm_rf(served) if served.start_with?(root)
+    rescue StandardError => e
+      # A leftover directory is not worth failing a successful deposit over.
+      $logger.debug("cleanup of #{id} failed: #{e.message}")
     end
 
     def gen_pdf(id, git_url = nil)
