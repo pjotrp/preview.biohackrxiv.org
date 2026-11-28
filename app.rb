@@ -169,8 +169,14 @@ class BHXIV < Sinatra::Base
       # An acceptance is also a public fact: when a ledger repository is configured
       # the tool records it there in the same call, so the page cannot report an
       # acceptance that the ledger never heard about.
+      # An acceptance that stays in a local clone is not published, and a local
+      # commit is one `git reset` away from being lost -- which is exactly how one
+      # was lost.  ?push=0 turns it off for a test instance.
       ledger = ENV['LEDGER_PATH'].to_s.strip
-      command += ['--ledger', ledger] if !ledger.empty?
+      if !ledger.empty?
+        command += ['--ledger', ledger]
+        command << '--push' unless ENV['LEDGER_PUSH'].to_s == '0'
+      end
       stdout, stderr, status = Open3.capture3(*command)
       $logger.debug(stderr)
       # 3 is "already decided", which is a refusal rather than a failure of the
