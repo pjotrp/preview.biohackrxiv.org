@@ -18,6 +18,9 @@ html[lang="en"]
       | .notice.warn { background: #fff8e1; border-bottom: 1px solid #ffb300; }
       | .notice.error { background: #fdecea; border-bottom: 1px solid #d93025; }
       | .notice a { color: #0066cc; }
+      | .notice .debug { color: #d93025; font-weight: bold; }
+      | .notice .debug a { color: #d93025; }
+      | .notice .debug code { background: #fdecea; }
       | iframe { display: block; width: 100%; height: calc(100vh - 120px); border: 0; }
   body
     div.bar
@@ -71,8 +74,11 @@ html[lang="en"]
         / before this is open to the public.
         - if @review && @review['url_path']
           br
-          | Editor link (also in the mail):&#32;
-          a href=@review['url_path'] = @review['url_path']
+          span.debug
+            | DEBUGGING ONLY — the editor link, shown here because there is no mail
+            |  to click yet. It belongs in the mailed request and must never be
+            |  visible to a submitter:&#32;
+            a href=@review['url_path'] = @review['url_path']
     - elsif @notify_error
       div.notice.error
         strong

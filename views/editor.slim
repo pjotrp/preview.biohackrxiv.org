@@ -60,6 +60,11 @@ html[lang="en"]
       div.notice.warn
         | Accepting or rejecting records the decision once, with your comment, and
         |  mails it to the editorial board. It cannot be undone from this page.
+        br
+        | The decision is for this deposited version. If the authors revise the
+        |  paper they can submit a new version, which comes back for review with its
+        |  own decision and its own entry in the ledger — acceptance of one version
+        |  never carries over to the next.
     dl.facts
       dt DOI
       dd
@@ -106,6 +111,9 @@ html[lang="en"]
         - else
           p
             | This review is no longer open.
+        p
+          | This decision covers the version above. A revised paper can be submitted
+          |  as a new version, and it is reviewed on its own.
         p
           | The  PDF is at&#32;
           a href=@review['record'] = @review['record']
