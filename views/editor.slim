@@ -39,6 +39,14 @@ html[lang="en"]
       span.spacer
       span.badge class=@review['status']
         = @review['status']
+    - if @record_gone
+      div.notice.error
+        strong
+          | This record no longer exists on Zenodo (HTTP #{@record_status}).&#32;
+        | The deposited PDF is gone, so there is nothing to review and nothing that
+        |  could be accepted: the paper has to be deposited again.
+        br
+        a href=@review['record'] = @review['record']
     - if @error
       div.notice.error
         strong
@@ -89,13 +97,21 @@ html[lang="en"]
     iframe src="/editor/#{@review['token']}/pdf" title="the deposited PDF"
     - if @review['status'] == 'pending' && !@decided
       form.decide action="/editor/#{@review['token']}/#{@review['doi']}" method="post"
+        - if @record_gone
+          p
+            strong
+              | Accepting is not possible:&#32;
+            | the record this review is about has been deleted, so there are no
+            |  bytes to accept. You can reject the submission, and the authors can
+            |  deposit the paper again.
         label for="comment"
           strong
             | Comment for the record (optional, sent with the decision)
-        textarea#comment name="comment" placeholder="Why this paper is accepted or rejected, and what the authors should do next."
+        textarea#comment name="comment" placeholder=((@record_gone ? "Why this submission is being closed." : "Why this paper is accepted or rejected, and what the authors should do next."))
         div.buttons
-          button.btn.btn-accept type="submit" name="decision" value="accept"
-            | Accept
+          - unless @record_gone
+            button.btn.btn-accept type="submit" name="decision" value="accept"
+              | Accept
           button.btn.btn-reject type="submit" name="decision" value="reject"
             | Reject
     - else

@@ -215,7 +215,11 @@ class BHXIV < Sinatra::Base
     # "Content-Disposition: attachment", so a frame pointed at it shows nothing.
     # The deposited bytes are fetched here instead and served from our own origin,
     # which also means the editor reviews exactly the file in the record.
-    def fetch_deposited_pdf(url, redirects: 3)
+    #
+    # 410 is what a deleted record answers, and that is not a transient failure: an
+    # editor looking at it has to know the paper is not there any more, and must not
+    # be able to accept it.
+    def fetch_deposited_pdf(url, redirects: 3, status: nil)
       uri = URI.parse(url)
       (redirects + 1).times do
         response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https',
@@ -225,15 +229,47 @@ class BHXIV < Sinatra::Base
         case response
         when Net::HTTPSuccess then return response.body
         when Net::HTTPRedirection
-          uri = URI.parse(response['location'])
+          # `uri + location` resolves a relative Location (/records/123) against the
+          # current one; URI.parse would give a hostless URI and the next request
+          # would raise instead of following it.
+          uri = uri + response['location']
         else
           $logger.debug("fetching #{url} gave #{response.code}")
+          status.call(response.code.to_i) if status
           return nil
         end
       end
       nil
     rescue StandardError => e
       $logger.debug("fetching #{url} failed: #{e.message}")
+      status.call(nil) if status
+      nil
+    end
+
+    # Does the record still serve its file?  A HEAD, or a one-byte range if the
+    # server refuses HEAD: the editor page asks this on every load and downloading
+    # 300 KB to answer it would be absurd.
+    def probe_record(url, redirects: 3)
+      uri = URI.parse(url)
+      (redirects + 1).times do
+        request = Net::HTTP::Head.new(uri.request_uri)
+        request['Range'] = 'bytes=0-0'
+        begin
+          response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https',
+                                     open_timeout: 10, read_timeout: 20) { |http| http.request(request) }
+        rescue StandardError => e
+          $logger.debug("probing #{url} failed: #{e.message}")
+          return nil
+        end
+        case response
+        when Net::HTTPSuccess
+          return response.code.to_i
+        when Net::HTTPRedirection
+          uri = uri + response['location']
+        else
+          return response.code.to_i
+        end
+      end
       nil
     end
 
@@ -446,9 +482,15 @@ class BHXIV < Sinatra::Base
   get '/editor/:hash/pdf' do
     review, = review_by_token(params[:hash])
     halt 404, 'No such review.' if review.nil?
-    pdf = fetch_deposited_pdf(review['record_pdf'])
+    code = nil
+    pdf = fetch_deposited_pdf(review['record_pdf'], status: ->(status) { code = status })
     if pdf.nil?
-      halt 502, "The record does not serve the PDF right now: #{review['record']}"
+      gone = [410, 404].include?(code)
+      halt(gone ? 410 : 502, gone ?
+        "This record no longer exists on Zenodo (HTTP #{code}), so there is no PDF to " \
+        "review: #{review['record']}. It has to be deposited again." :
+        "The record does not serve the PDF right now (HTTP #{code || 'no answer'}): " \
+        "#{review['record']}")
     end
     content_type 'application/pdf'
     headers 'Content-Disposition' => 'inline; filename="paper.pdf"',
@@ -459,6 +501,10 @@ class BHXIV < Sinatra::Base
   get '/editor/:hash/*' do
     @review = review_for(params[:hash], params['splat'].join('/'))
     halt 404, 'No such review. The link may be mistyped, or the paper may not be deposited.' if @review.nil?
+    # Is the thing this review is about still there?  Accepting a paper whose record
+    # is gone would put a DOI that answers 410 into the ledger.
+    @record_status = probe_record(@review['record_pdf'])
+    @record_gone = [410, 404].include?(@record_status)
     slim :editor
   end
 
