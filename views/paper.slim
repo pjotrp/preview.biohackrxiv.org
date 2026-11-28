@@ -61,6 +61,14 @@ html[lang="en"]
         strong
           | Publishing failed:&#32;
         = @error
+    - if @result && @result['store_error']
+      div.notice.error
+        strong
+          | The record was published, but this service could not record it:&#32;
+        = @result['store_error']
+        br
+        | Reviewing and listing the paper both need that record, so they will not
+        |  work until it is repaired: /<code>xiv-publish adopt #{@result['recid']}</code>
     - if @notified
       div.notice.ok
         strong
