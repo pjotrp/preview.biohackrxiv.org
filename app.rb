@@ -5,7 +5,12 @@ require 'sinatra'
 require 'slim'
 require 'securerandom'
 # require 'lib/list'  # Commented out while remote SPARQL server is unavailable
+require 'lib/editorial_mail'
 require 'logger'
+require 'json'
+require 'net/http'
+require 'open3'
+require 'uri'
 
 $logger = Logger.new(STDOUT)
 $logger.level = Logger::DEBUG
@@ -113,19 +118,256 @@ class BHXIV < Sinatra::Base
       @id = id
       @staged = staged(id)
       @paper_dir = @staged['paper_dir']
+      @repository = @staged['repository'] || @staged['source'] || @paper_dir
     end
 
-    def cleanup(id, pdf_path)
-      FileUtils.rm_rf("/tmp/#{id}")
-      # staged.json holds the absolute path the renderer wrote to
-      # (<workdir>/public/papers/<uuid>/paper.pdf), not the URL, so the directory
-      # to remove is its dirname -- as long as it really is inside public/.
-      served = File.dirname(pdf_path.to_s)
-      root = File.join(settings.public_folder, 'papers')
-      FileUtils.rm_rf(served) if served.start_with?(root)
+    # The staged copy is removed as soon as a deposit succeeds, so a page that is
+    # rendered after that has no staged.json to read.  That is why the review
+    # request travels in the form's hidden fields: asking the board to review a
+    # paper must not depend on a temporary directory that the deposit is entitled
+    # to delete.
+    def staged_or_empty(id)
+      staged(id)
+    rescue CommandError
+      {}
+    end
+
+    # Title, authors, an abstract excerpt and the submission history, all parsed
+    # by the same tool that builds the deposit, with --dry-run so that nothing is
+    # created and no token is needed.  Failure is not fatal: a review request
+    # without a title is still a review request, and the form falls back to the
+    # repository URL.
+    def paper_summary(paper_dir, repository = nil)
+      command = ['xiv-publish', 'submit', paper_dir.to_s, '--dry-run']
+      repository = repository.to_s
+      command += ['--repo-url', repository] if repository.match?(%r{\A(https?://|git@)})
+      stdout, stderr, status = Open3.capture3(*command)
+      $logger.debug(stderr)
+      return {} unless status.success?
+      JSON.parse(stdout)
     rescue StandardError => e
-      # A leftover directory is not worth failing a successful deposit over.
-      $logger.debug("cleanup of #{id} failed: #{e.message}")
+      $logger.debug("summary for #{paper_dir} unavailable: #{e.message}")
+      {}
+    end
+
+    # First three and last two of a long author list: enough to recognise the
+    # paper and who leads it, without a twenty-line header in a mail message.
+    # Five or fewer are all listed, because "A, B, C … D, E" would invent an
+    # omission that is not there.
+    def editorial_authors(names)
+      names = Array(names).map { |n| n.to_s.strip }.reject(&:empty?)
+      return '' if names.empty?
+      return names.join(', ') if names.size <= 5
+
+      "#{names.first(3).join(', ')}, … , #{names.last(2).join(', ')}"
+    end
+
+    def editorial_abstract_section(fields)
+      excerpt = fields['abstract'].to_s.sub(/\s+\z/, '')
+      return '' if excerpt.empty?
+
+      total = fields['abstract_lines'].to_i
+      footer = if fields['abstract_truncated'].to_s == 'yes' && total > 0
+                 "[excerpt ends here; the abstract is #{total} lines, see the record]"
+               end
+      section = ["", 'Abstract (opening of the paper)', '-' * 60, excerpt]
+      section << footer if footer
+      section.join("\n")
+    end
+
+    # A resubmission is a fact about the store, so it is said in the subject as
+    # well as the body: a reviewer watching a mailbox decides from the subject line
+    # whether this is news or the same paper again.
+    def submission_status(fields)
+      action = fields['action'].to_s
+      prior = fields['version_count'].to_i
+      first = fields['first_submitted_at'].to_s
+      previous = fields['previous_doi'].to_s
+      case action
+      when 'version'
+        detail = ["RESUBMISSION — version #{prior + 1} of this record"]
+        detail << "first deposited #{first}" unless first.empty?
+        detail << "previous version #{previous}" unless previous.empty?
+        { 'resubmission' => true, 'line' => detail.join('; ') }
+      when 'unchanged'
+        detail = ["RESUBMISSION — unchanged PDF, already deposited as version #{prior}"]
+        detail << "on #{fields['submitted_at']}" unless fields['submitted_at'].to_s.empty?
+        detail << "as #{previous}" unless previous.empty?
+        { 'resubmission' => true, 'line' => detail.join(' ') }
+      else
+        { 'resubmission' => false, 'line' => nil }
+      end
+    end
+
+    def editorial_title(fields)
+      title = fields['title'].to_s.strip
+      title.empty? ? "paper from #{fields['repository']}" : title
+    end
+
+    def editorial_subject(fields)
+      prefix = submission_status(fields)['resubmission'] ? 'Resubmission for review' : 'Review requested'
+      "[BioHackrXiv] #{prefix}: #{editorial_title(fields)}"
+    end
+
+    # What the board needs to act: which record to read, which repository it was
+    # built from, which exact PDF was reviewed, and whether this is the first time
+    # it sees the paper.  The abstract closes the message, after everything a
+    # reviewer acts on.
+    def editorial_body(fields, requested_at: Time.now.utc)
+      authors = editorial_authors(fields['authors'].to_s.split(/,/))
+      status = submission_status(fields)
+      lines = [
+        'A paper has been deposited and asks the editorial board for review.',
+        '',
+        "  Title:       #{editorial_title(fields)}",
+        (authors.empty? ? nil : "  Authors:     #{authors}"),
+        (status['line'] ? "  Status:      #{status['line']}" : nil),
+        "  Repository:  #{fields['repository']}",
+        "  PDF sha256:  #{fields['sha256']}",
+        "  Zenodo:      #{fields['record']}",
+        (fields['action'].to_s.empty? ? nil : "  Deposit:     #{fields['action']}"),
+        (fields['concept_doi'].to_s.empty? ? nil : "  Concept DOI: #{fields['concept_doi']}"),
+        (fields['doi'].to_s.empty? ? nil : "  This PDF:    #{fields['doi']}"),
+        "  Preview id:  #{fields['id']}",
+        "  Requested:   #{requested_at.iso8601}",
+        '',
+        'The PDF is held by the record above, so what is reviewed is that record.',
+        'The repository is where the source lives and where the paper would be',
+        'corrected; the sha256 above identifies the exact file that was deposited,',
+        'so an unchanged re-submission is recognisable as one.',
+        (fields['editor_url'].to_s.empty? ? nil : [
+          '',
+          'The editorial board decides here, and only here:',
+          "  #{fields['editor_url']}",
+          (fields['review_status'].to_s == 'pending' ? nil :
+            "  (this review was already #{fields['review_status']} - the link opens the decision as recorded)")
+        ].compact.join("\n")),
+        (fields['preview_url'].to_s.empty? ? nil : "  Preview page: #{fields['preview_url']}"),
+        editorial_abstract_section(fields)
+      ]
+      lines.compact.join("\n") + "\n"
+    end
+
+    # The page has to survive being rendered after the deposit cleaned up its
+    # temporary directory, so everything it shows comes from parameters or from
+    # the deposit's own result.
+    def fields_from_params(params)
+      {
+        'id' => params[:id].to_s,
+        'title' => params[:title].to_s,
+        'authors' => params[:authors].to_s,
+        'abstract' => params[:abstract].to_s,
+        'abstract_lines' => params[:abstract_lines].to_s,
+        'abstract_truncated' => params[:abstract_truncated].to_s,
+        'repository' => params[:repository].to_s,
+        'sha256' => params[:sha256].to_s,
+        'record' => params[:record].to_s,
+        'recid' => params[:recid].to_s,
+        'action' => params[:action].to_s,
+        'submitted_at' => params[:submitted_at].to_s,
+        'concept_doi' => params[:concept_doi].to_s,
+        'doi' => params[:doi].to_s,
+        'version_count' => params[:version_count].to_s,
+        'first_submitted_at' => params[:first_submitted_at].to_s,
+        'previous_doi' => params[:previous_doi].to_s,
+        'preview_url' => params[:preview_url].to_s
+      }
+    end
+
+    # -- reviews ---------------------------------------------------------
+    # The token table lives in the submissions database, next to the versions it
+    # points at, and is reached through the tool like everything else: the service
+    # has no business speaking SQLite or deciding what a review is.
+
+    def review_call(*args)
+      stdout, stderr, status = Open3.capture3('xiv-publish', *args)
+      $logger.debug(stderr)
+      code = status.exitstatus
+      return [nil, code] unless code.zero?
+      [JSON.parse(stdout), 0]
+    rescue JSON::ParserError => e
+      raise CommandError, "xiv-publish did not return JSON: #{e.message}"
+    end
+
+    # Minting is idempotent: asking twice hands back the pending token, so the
+    # board's mail stays the only copy of the link.
+    def review_token_for(recid)
+      review, code = review_call('review-token', recid.to_s)
+      raise CommandError, "could not mint a review token for record #{recid}" unless code.zero?
+      review
+    end
+
+    # The PDF route needs no DOI: the token already names the review, and the
+    # bytes come from the record that review points at, never from the request.
+    def review_by_token(token)
+      review, code = review_call('review-show', token.to_s)
+      [code.zero? ? review : nil, code]
+    end
+
+    # A token and a DOI must agree: the link carries both, and a token pasted
+    # against another paper's DOI must not open that paper.
+    def review_for(token, doi)
+      review, code = review_call('review-show', token.to_s)
+      return nil unless code.zero?
+      return nil unless review['doi'].to_s == doi.to_s
+      review
+    end
+
+    # Zenodo serves records with "X-Frame-Options: sameorigin" and
+    # "Content-Disposition: attachment", so a frame pointed at it shows nothing.
+    # The deposited bytes are fetched here instead and served from our own origin,
+    # which also means the editor reviews exactly the file in the record.
+    def fetch_deposited_pdf(url, redirects: 3)
+      uri = URI.parse(url)
+      (redirects + 1).times do
+        response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https',
+                                   open_timeout: 15, read_timeout: 60) do |http|
+          http.request(Net::HTTP::Get.new(uri.request_uri))
+        end
+        case response
+        when Net::HTTPSuccess then return response.body
+        when Net::HTTPRedirection
+          uri = URI.parse(response['location'])
+        else
+          $logger.debug("fetching #{url} gave #{response.code}")
+          return nil
+        end
+      end
+      nil
+    rescue StandardError => e
+      $logger.debug("fetching #{url} failed: #{e.message}")
+      nil
+    end
+
+    def decision_subject(review)
+      verb = review['status'] == 'accepted' ? 'ACCEPTED' : 'REJECTED'
+      "[BioHackrXiv] #{verb}: #{review['title'] || review['doi']} (#{review['doi']})"
+    end
+
+    # The decision mail: what was decided, by whom the link was opened, on which
+    # exact version, and what the editor wants the authors to do.
+    def decision_body(review, comment: nil, requested_at: Time.now.utc)
+      lines = [
+        "The editorial decision on a deposited paper is in.",
+        '',
+        "  Decision:    #{review['status'].upcase}",
+        "  Title:       #{review['title']}",
+        "  DOI:         #{review['doi']}",
+        (review['concept_doi'].to_s.empty? ? nil : "  Concept DOI: #{review['concept_doi']}"),
+        "  Record:      #{review['record']}",
+        ((review['submitted_url'] || review['git_url']).to_s.empty? ? nil :
+          "  Repository:  #{review['submitted_url'] || review['git_url']}"),
+        (review['pdf_sha256'].to_s.empty? ? nil : "  PDF sha256:  #{review['pdf_sha256']}"),
+        (review['submitted_at'].to_s.empty? ? nil : "  Submitted:   #{review['submitted_at']}"),
+        "  Decided:     #{review['decided_at'] || requested_at.iso8601}",
+        '',
+        'Editor comment:',
+        (comment.to_s.strip.empty? ? '  (none)' : comment.to_s.strip.split(/\r?\n/).map { |l| "  #{l}" }.join("\n")),
+        '',
+        '-- ',
+        'BioHackrXiv preview service'
+      ]
+      lines.compact.join("\n") + "\n"
     end
 
     def gen_pdf(id, git_url = nil)
@@ -255,6 +497,14 @@ class BHXIV < Sinatra::Base
       @error = 'A Zenodo personal access token is needed to deposit this paper.'
       halt slim(:token)
     end
+    # Read the metadata and the submission history while the staged copy still
+    # exists: after a deposit the directory is removed, and the review request
+    # needs the title, the authors, the opening of the abstract and whether this
+    # paper is already in the store.
+    @summary = paper_summary(@staged['paper_dir'], @staged['repository'])
+    @metadata = @summary['metadata'] || {}
+    @abstract = @summary['abstract'] || {}
+    @history = @summary['history'] || {}
     begin
       @result = submit_to_zenodo(@staged, token)
       # The record holds the PDF now, so the staged copy and the served one are
@@ -265,6 +515,135 @@ class BHXIV < Sinatra::Base
       @error = e.message
     end
     slim :paper
+  end
+
+  # The second decision, and a separate one: publishing puts the PDF in a record,
+  # asking the board to review it is what turns a deposit into a submission.  It
+  # stays available when the deposit answered "unchanged", because a re-submission
+  # of an unchanged PDF still needs a reviewer -- that is the whole point of the
+  # hash: it says "this exact paper again", not "nothing happened".
+  post '/papers/:id/notify' do
+    @id = params[:id]
+    @staged = staged_or_empty(@id)
+    @repository = params[:repository].to_s
+    @paper_dir = @staged['paper_dir']
+    @result = {
+      'action' => params[:action].to_s,
+      'recid' => params[:recid].to_s,
+      'record' => params[:record].to_s,
+      'concept_doi' => params[:concept_doi].to_s,
+      'concept_doi_url' => "https://doi.org/#{params[:concept_doi]}",
+      'doi' => params[:doi].to_s,
+      'doi_url' => "https://doi.org/#{params[:doi]}"
+    }
+    fields = fields_from_params(params)
+    fields['preview_url'] = request.base_url + "/papers/#{@id}"
+    # So that a failed send can be retried without the submitter re-typing what
+    # the deposit already knew.
+    @metadata = {
+      'title' => fields['title'],
+      'creators' => fields['authors'].split(/,\s*/).reject(&:empty?).map { |name| { 'name' => name } }
+    }
+    @abstract = {
+      'excerpt' => fields['abstract'],
+      'lines' => fields['abstract_lines'],
+      'truncated' => fields['abstract_truncated'] == 'yes'
+    }
+    @history = {
+      'version_count' => fields['version_count'],
+      'first_submitted_at' => fields['first_submitted_at'],
+      'latest' => fields['previous_doi'].empty? ? nil : { 'doi' => fields['previous_doi'] }
+    }
+    # The link the editor will use, minted before the mail so that the mail is the
+    # only place the token is ever handed out.  If it cannot be minted the mail is
+    # NOT sent: a review request without its link asks the board to review a paper
+    # nobody can then decide.
+    if @result['recid'].to_s =~ /\A\d+\z/
+      begin
+        @review = review_token_for(@result['recid'])
+        fields['editor_url'] = request.base_url + @review['url_path']
+        fields['review_status'] = @review['status']
+      rescue CommandError => e
+        @review_error = e.message
+      end
+    else
+      @review_error = "no record id for this deposit (#{@result['record']})"
+    end
+    if @review_error
+      @notify_error = "no review link could be created (#{@review_error}), so no mail was sent"
+    else
+      begin
+        @notified = EditorialMail.deliver(
+          subject: editorial_subject(fields),
+          body: editorial_body(fields)
+        )
+      rescue EditorialMail::NotConfigured, EditorialMail::DeliveryFailed => e
+        @notify_error = e.message
+      end
+    end
+    slim :paper
+  end
+
+  # -- the editor's landing page ----------------------------------------
+  # The link in the mail is /editor/<token>/<doi>.  Both parts are checked: the
+  # token names the review, the DOI says which paper the editor believes they are
+  # reading, and a token that does not belong to that DOI opens nothing.
+  # A DOI carries a slash, so the path after the token is a splat and not a
+  # segment: /editor/<token>/10.5281/zenodo.12345.  This is why the PDF route is
+  # declared first -- otherwise "pdf" would be read as a DOI.
+  get '/editor/:hash/pdf' do
+    review, = review_by_token(params[:hash])
+    halt 404, 'No such review.' if review.nil?
+    pdf = fetch_deposited_pdf(review['record_pdf'])
+    if pdf.nil?
+      halt 502, "The record does not serve the PDF right now: #{review['record']}"
+    end
+    content_type 'application/pdf'
+    headers 'Content-Disposition' => 'inline; filename="paper.pdf"',
+            'Cache-Control' => 'private, max-age=60'
+    pdf
+  end
+
+  get '/editor/:hash/*' do
+    @review = review_for(params[:hash], params['splat'].join('/'))
+    halt 404, 'No such review. The link may be mistyped, or the paper may not be deposited.' if @review.nil?
+    slim :editor
+  end
+
+  # One decision, recorded once, then mailed.  The mail is sent after the record is
+  # written: an editor who sees "recorded" must not learn later that the database
+  # never heard about it.
+  post '/editor/:hash/*' do
+    doi = params['splat'].join('/')
+    @review = review_for(params[:hash], doi)
+    halt 404, 'No such review.' if @review.nil?
+    decision = params[:decision].to_s
+    comment = params[:comment].to_s.strip
+    unless %w[accept reject].include?(decision)
+      @error = 'A decision has to be one of accept or reject.'
+      halt slim(:editor)
+    end
+    decided, code = review_call('review-decide', @review['token'], decision,
+                                '--comment', comment)
+    case code
+    when 0
+      # The decided row replaces the stale one, so the page shows the status it
+      # just recorded rather than the "pending" it was rendered from.
+      @decided = decided
+      @review = decided
+      begin
+        @mailed = EditorialMail.deliver(subject: decision_subject(decided),
+                                        body: decision_body(decided, comment: comment))
+      rescue EditorialMail::NotConfigured, EditorialMail::DeliveryFailed => e
+        @mail_error = e.message
+      end
+    when 3
+      @error = 'This paper was already decided; a decision is taken once.'
+      @review = review_for(params[:hash], doi) || @review
+    else
+      @error = 'The decision could not be recorded.'
+    end
+    slim :editor
   end
 
   # Commented out while remote SPARQL server is unavailable

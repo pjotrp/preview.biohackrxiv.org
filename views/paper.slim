@@ -24,7 +24,7 @@ html[lang="en"]
       span.title
         | Preview
       span.meta
-        = @staged['repository'] || @staged['source'] || @paper_dir
+        = @repository || (@staged && (@staged['repository'] || @staged['source'])) || @paper_dir
       span.spacer
       a.btn-secondary href="/"
         | Start over
@@ -58,13 +58,63 @@ html[lang="en"]
         strong
           | Publishing failed:&#32;
         = @error
-    - else
+    - if @notified
+      div.notice.ok
+        strong
+          | Sent to the editorial board&#32;
+        | — #{@notified['to']} at #{@notified['at']}.
+        br
+        | Subject: #{@notified['subject']}
+        - if @review && @review['url_path']
+          br
+          | Editor link (also in the mail):&#32;
+          a href=@review['url_path'] = @review['url_path']
+    - elsif @notify_error
+      div.notice.error
+        strong
+          | The review request was not sent:&#32;
+        = @notify_error
+    - if @result && !@notified && !@notify_error
+      - creators = ((@metadata || {})['creators'] || []).map { |c| c['name'] }.compact.join(', ')
+      - title = (@metadata || {})['title'].to_s
+      form.notice action="/papers/#{@id}/notify" method="post"
+        input type="hidden" name="title" value=title
+        input type="hidden" name="authors" value=creators
+        input type="hidden" name="abstract" value=((@abstract || {})['excerpt'])
+        input type="hidden" name="abstract_lines" value=((@abstract || {})['lines'])
+        input type="hidden" name="abstract_truncated" value=(((@abstract || {})['truncated']) ? 'yes' : 'no')
+        input type="hidden" name="repository" value=(@repository || (@staged && @staged['repository']))
+        input type="hidden" name="sha256" value=@result['sha256']
+        input type="hidden" name="record" value=@result['record']
+        input type="hidden" name="recid" value=@result['recid']
+        input type="hidden" name="action" value=@result['action']
+        input type="hidden" name="submitted_at" value=@result['submitted_at']
+        input type="hidden" name="concept_doi" value=@result['concept_doi']
+        input type="hidden" name="doi" value=@result['doi']
+        input type="hidden" name="version_count" value=((@history || {})['version_count'])
+        input type="hidden" name="first_submitted_at" value=((@history || {})['first_submitted_at'])
+        input type="hidden" name="previous_doi" value=((((@history || {})['latest']) || {})['doi'])
+        div
+          strong
+            | Review is a separate decision.&#32;
+          | The PDF is in the record above; this asks the editorial board to look at
+          |  it, by mailing #{EditorialMail.config[:to]} with the record, the
+          |  repository and the PDF's sha256.
+          - status = submission_status('action' => @result['action'], 'version_count' => ((@history || {})['version_count']).to_s, 'first_submitted_at' => ((@history || {})['first_submitted_at']).to_s, 'previous_doi' => ((((@history || {})['latest']) || {})['doi']).to_s)
+          - if status['resubmission']
+            br
+            em
+              | This will be sent as a resubmission: #{status['line']}.
+          br
+          button.btn-submit type="submit"
+            | Submit to BioHackrXiv
+    - if !@result
       div.notice.warn
         | Submitting asks for your Zenodo personal access token and deposits the
         |  paper into <em>your</em> account. Nothing has been published yet.
-    - if @cleaned
-      div.notice
-        | This preview has been deposited and cleaned up. Start over to preview
-        |  another paper.
+    - if @result
+      - if @cleaned
+        div.notice
+          | The local copy of the preview has been removed; the PDF lives at the record.
     - else
       iframe src="/papers/#{@id}/paper.pdf"

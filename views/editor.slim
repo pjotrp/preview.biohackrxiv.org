@@ -1,0 +1,112 @@
+html[lang="en"]
+  head
+    title
+      | BioHackrXiv editorial review
+    link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
+    style
+      | body { margin: 0; font-family: sans-serif; }
+      | .bar { display: flex; align-items: center; gap: 1em; padding: 0.8em 1.2em; background: #f8f9fa; border-bottom: 1px solid #ddd; }
+      | .bar .title { font-weight: bold; }
+      | .bar .meta { color: #555; font-size: 0.9em; }
+      | .bar .spacer { flex: 1; }
+      | .badge { padding: 0.25em 0.7em; border-radius: 12px; font-size: 0.85em; font-weight: bold; }
+      | .badge.pending { background: #fff3cd; color: #7a5c00; }
+      | .badge.accepted { background: #e6f4ea; color: #15672c; }
+      | .badge.rejected { background: #fdecea; color: #a12622; }
+      | .notice { padding: 0.8em 1.2em; font-size: 0.95em; }
+      | .notice.ok { background: #e8f5e8; border-bottom: 1px solid #4caf50; }
+      | .notice.warn { background: #fff8e1; border-bottom: 1px solid #ffb300; }
+      | .notice.error { background: #fdecea; border-bottom: 1px solid #d93025; }
+      | .notice a { color: #0066cc; }
+      | .facts { padding: 0.6em 1.2em; font-size: 0.9em; color: #333; }
+      | .facts dt { font-weight: bold; display: inline; }
+      | .facts dd { display: inline; margin: 0 1em 0 0.3em; }
+      | iframe { display: block; width: 100%; height: 60vh; border: 0; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
+      | .decide { padding: 1em 1.2em; background: #fafafa; }
+      | .decide textarea { width: 100%; min-height: 6em; font-family: inherit; font-size: 1em; padding: 0.6em; box-sizing: border-box; }
+      | .decide .buttons { margin-top: 0.8em; display: flex; gap: 1em; }
+      | .btn { padding: 0.7em 1.6em; font-size: 1em; border: none; border-radius: 4px; cursor: pointer; color: white; }
+      | .btn-accept { background-color: #1a7f37; }
+      | .btn-accept:hover { background-color: #15672c; }
+      | .btn-reject { background-color: #b3261e; }
+      | .btn-reject:hover { background-color: #8c1d18; }
+  body
+    div.bar
+      span.title
+        | Editorial review
+      span.meta
+        = @review['title'] || @review['doi']
+      span.spacer
+      span.badge class=@review['status']
+        = @review['status']
+    - if @error
+      div.notice.error
+        strong
+          | Nothing was recorded:&#32;
+        = @error
+    - if @mail_error
+      div.notice.error
+        strong
+          | The decision was recorded, but the mail was not sent:&#32;
+        = @mail_error
+    - if @decided
+      div.notice.ok
+        strong
+          | Recorded: this paper is #{@decided['status']}&#32;
+        | at #{@decided['decided_at']}.
+        - if @mailed
+          | &#32;The editorial board has been told by mail (#{@mailed['to']}).
+    - unless @decided
+      div.notice.warn
+        | Accepting or rejecting records the decision once, with your comment, and
+        |  mails it to the editorial board. It cannot be undone from this page.
+    dl.facts
+      dt DOI
+      dd
+        a href=@review['doi_url'] = @review['doi']
+      dt Record
+      dd
+        a href=@review['record'] = @review['record']
+      - if @review['concept_doi']
+        dt Concept DOI
+        dd = @review['concept_doi']
+      - if @review['submitted_url'] || @review['git_url']
+        dt Repository
+        dd
+          a href=(@review['submitted_url'] || @review['git_url']) = (@review['submitted_url'] || @review['git_url'])
+      - if @review['submitted_at']
+        dt Submitted
+        dd = @review['submitted_at']
+      - if @review['pdf_sha256']
+        dt PDF sha256
+        dd
+          code = @review['pdf_sha256']
+    iframe src="/editor/#{@review['token']}/pdf" title="the deposited PDF"
+    - if @review['status'] == 'pending' && !@decided
+      form.decide action="/editor/#{@review['token']}/#{@review['doi']}" method="post"
+        label for="comment"
+          strong
+            | Comment for the record (optional, sent with the decision)
+        textarea#comment name="comment" placeholder="Why this paper is accepted or rejected, and what the authors should do next."
+        div.buttons
+          button.btn.btn-accept type="submit" name="decision" value="accept"
+            | Accept
+          button.btn.btn-reject type="submit" name="decision" value="reject"
+            | Reject
+    - else
+      div.decide
+        - if @review['decided_at']
+          p
+            strong
+              | #{@review['status'].capitalize}&#32;
+            | on #{@review['decided_at']}.
+          - if @review['comment']
+            blockquote
+              = @review['comment']
+        - else
+          p
+            | This review is no longer open.
+        p
+          | The  PDF is at&#32;
+          a href=@review['record'] = @review['record']
+          | .
