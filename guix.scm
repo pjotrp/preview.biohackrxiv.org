@@ -47,6 +47,7 @@
              (gnu packages python)          ;xiv-publish
              (gnu packages python-xyz)      ;python-pyyaml
              (gnu packages nss)
+             (gnu packages pdf)             ;poppler, for pdftotext
              (gnu packages ruby)
              (gnu packages ruby-xyz)
              (gnu packages tex)
@@ -270,8 +271,14 @@ filters.")
                   #:sh (search-input-file inputs "bin/bash")
                   `("PYTHONPATH" ":" prefix
                     (,site ,(string-append yaml "/lib/python3.12/site-packages")))
-                  `("PATH" ":" prefix (,(string-append python "/bin"))))))))))
-    (inputs (list python python-pyyaml bash-minimal))
+                  ;; poppler is here for pdftotext: `xiv-publish audit' reads a
+                  ;; deposited PDF's text to check that it prints the concept DOI we
+                  ;; believe it has.  It degrades to skipping that check when the
+                  ;; command is absent, since it is a check and not a dependency of
+                  ;; depositing.
+                  `("PATH" ":" prefix (,(string-append python "/bin")
+                                      ,(string-append (assoc-ref inputs "poppler") "/bin"))))))))))
+    (inputs (list python python-pyyaml poppler bash-minimal))
     (home-page "https://github.com/pjotrp/xiv-publish")
     (synopsis "Deposit a BioHackrXiv paper in Zenodo")
     (description
