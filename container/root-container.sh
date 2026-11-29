@@ -41,6 +41,23 @@ flags() {
 	printf ' %s' "--expose=$PREVIEW_ENV=/etc/preview"
 }
 
+# A path that exists for *us* is not necessarily a path the daemon can see: when this
+# script is run inside a sandbox whose / is a tmpfs, only the bind-mounted work area
+# lives on a real filesystem, and a --share of anything else is dropped without a word.
+# So check where each path actually is, not just that it is there.
+host_visible() {
+	fstype=$(findmnt -n -o FSTYPE -T "$1" 2>/dev/null || echo unknown)
+	case $fstype in
+	tmpfs|ramfs|overlay|unknown)
+		echo "root-container.sh: $1 is on a $fstype filesystem" >&2
+		echo "  The container daemon runs on the host: it can only mount paths that exist" >&2
+		echo "  there.  Put the data under a bind-mounted directory (in this sandbox that is" >&2
+		echo "  ~/tmp/ai-root) and point PREVIEW_DATA/PREVIEW_ENV_DIR at it." >&2
+		return 1 ;;
+	esac
+	return 0
+}
+
 check_paths() {
 	status=0
 	for path in "$PREVIEW_DATA" "$PREVIEW_ENV"; do
@@ -49,7 +66,9 @@ check_paths() {
 			echo "  Guix would drop the mount without a word, and the container" >&2
 			echo "  would boot without its data or its configuration." >&2
 			status=1
+			continue
 		fi
+		host_visible "$path" || status=1
 	done
 	[ "$status" -eq 0 ] || exit 1
 	# The service writes these; make sure the host user can have them created.

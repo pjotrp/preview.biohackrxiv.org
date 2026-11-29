@@ -55,12 +55,14 @@ All three read one Scheme variable, `%banner`, and the GC root built by
 therefore keeps the paths in one place and refuses to build when they are missing —
 the alternative is a container that boots and then cannot see its database.
 
-Known open issue: with the daemon on this host, the mounts did **not** apply — the
-container came up with `/var/lib/preview` and `/etc/preview` as plain directories on
-its own overlay, which means the daemon's `file-exists?` check on the source path
-failed, i.e. the daemon does not see the same filesystem we do (a private `/tmp` or
-`ProtectHome=` in its unit would do exactly that).  Everything else in this container
-works: it boots, sshd comes up on :2224 with the banner, `/etc/issue` names it, and
-`preview-web` starts and renders.  To finish the deployment either
-`/srv/preview` + `/etc/preview` are created on the host and the build points at those,
-or the daemon's unit is relaxed.
+**The paths must exist on the *host*, not merely on the machine you build from.**
+This bit cost an hour: when the build runs inside a sandbox whose `/` is a tmpfs, only
+the bind-mounted work area (`~/tmp/ai-root` here) is on a real filesystem, and a
+`--share` of `/tmp/…` or `/home/…` is dropped silently — the container then comes up
+with `/var/lib/preview` as a plain directory on its own overlay, and the service
+happily writes the database into the container's ephemeral root.  `root-container.sh`
+therefore checks the *filesystem* each path is on and refuses a tmpfs, ramfs or overlay
+one, rather than trusting `test -d`.
+
+For production: `/srv/preview` and `/etc/preview` on the host, and nothing inside the
+image.
