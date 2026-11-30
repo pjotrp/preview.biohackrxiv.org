@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -40,7 +41,7 @@ from pathlib import Path
 USER_AGENT = "bhxiv-osf-migration/1 (https://biohackrxiv.org)"
 
 # A DOI like 10.37044/osf.io/ghzcx: the OSF preprint id is the last component.
-OSF_DOI = re.compile(r"^10\.37044/osf\.io/(?P<id>[A-Za-z0-9]+)$")
+OSF_DOI = re.compile(r"^10\.37044/osf\.io/(?P<id>[A-Za-z0-9]+)(?:_v(?P<version>\d+))?$")
 # "Submitted: 07 Apr 2020" in the PDF's title block, as BioHackrXiv's own template
 # renders it.  This is the check that the PDF is the paper the post describes.
 SUBMITTED = re.compile(r"Submitted:\s*(\d{1,2} [A-Za-z]{3,9} \d{4})")
@@ -103,6 +104,17 @@ def parse_simple_yaml(text):
     return result
 
 
+def unescape_title(value):
+    """The title as a reader sees it: `&amp;amp;' in front matter means `&'."""
+    text = strip_quotes(str(value or ""))
+    for _ in range(3):
+        decoded = html.unescape(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text
+
+
 def strip_quotes(value):
     return value.strip().strip('"').strip("'")
 
@@ -156,10 +168,14 @@ def check_pdf(pdf_path, title, date):
     if text is None:
         return [], ["pdftotext unavailable: the PDF was not read"]
     problems, notes = [], []
-    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    if normalise(first) != normalise(title):
-        problems.append(f"the PDF's first line is {first[:60]!r}, "
-                        f"the post's title is {title[:60]!r}")
+    opening = [line.strip() for line in text.splitlines() if line.strip()][:25]
+    zone = normalise(" ".join(opening))
+    wanted = normalise(title)
+    # A title wraps: the render breaks it where the measure ends, so the check is the
+    # opening of the title against the opening of the page, not line against line.
+    if wanted not in zone and wanted[:40] not in zone:
+        problems.append("the post's title is not in the PDF's opening: "
+                        + " | ".join(line[:50] for line in opening[:2]))
     match = SUBMITTED.search(text)
     if not match:
         notes.append("no 'Submitted:' line found")
@@ -213,7 +229,7 @@ def fields_from_post(post):
     return {
         "path": str(post),
         "doi": doi,
-        "title": strip_quotes(str(header.get("title") or "")),
+        "title": unescape_title(header.get("title")),
         "date": date,
         "event": (tags or [None])[0],
         "git": strip_quotes(str(header.get("git"))) if header.get("git") else None,
@@ -263,6 +279,11 @@ def migrate_one(fields, args, report):
         return
 
     record = record_for_post(fields, sha256, pdf_name)
+    existing = already_recorded(record, args)
+    if existing:
+        report["skipped"].append({"post": Path(fields["path"]).name,
+                                  "why": f"already recorded ({existing})"})
+        return
     if args.write:
         result = call_import(record, args)
         entry |= {"written": result.get("committed"), "pushed": result.get("pushed"),
@@ -271,6 +292,24 @@ def migrate_one(fields, args, report):
             report["failed"].append(entry | {"why": "ledger import did not commit"})
             return
     report["migrated"].append(entry)
+
+
+def already_recorded(record, args):
+    """The name of the record already in the ledger if its digest matches, else None.
+
+    Re-running the migration must not rewrite (and recommit) records it wrote last time;
+    the digest is what decides, because that is what the record claims.
+    """
+    day = record["dateAccepted"][:10].replace("-", "")
+    name = f"bhxiv-{day}-doi_{record['identifier'].replace('/', '_')}.jsonld"
+    path = Path(args.ledger) / "papers" / name
+    if not path.exists():
+        return None
+    try:
+        written = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return None
+    return name if written.get("pdfSha256") == record["pdfSha256"] else None
 
 
 def parse_date_iso(text):
