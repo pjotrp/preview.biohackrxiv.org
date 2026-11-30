@@ -116,23 +116,23 @@ html[lang="en"]
             |  service and is not published or deposited.
           br
           input#submitter type="email" name="submitter" required="required" size="40" placeholder="you@example.org"
-        - unless @meetings.nil? || @meetings.empty?
-          div
-            label for="meeting"
-              strong
-                | BioHackathon this paper belongs to&#32;
-              | — the editorial board and the index both place a paper by its meeting.
+        div
+          label for="meeting"
+            strong
+              | BioHackathon this paper belongs to&#32;
+            | — the editorial board and the index both place a paper by its meeting.
+          br
+          select#meeting name="meeting" required="required"
+            option value="unknown"
+              | unknown — not in the list
+            - (@meetings || []).each do |meeting|
+              option value=meeting['tag']
+                = "#{meeting['title']} (#{meeting['year']})"
+          - if @meetings.nil? || @meetings.empty?
             br
-            select#meeting name="meeting"
-              option value="" (optional)
-              - @meetings.each do |meeting|
-                option value=meeting['tag']
-                  = "#{meeting['title']} (#{meeting['year']})"
-        - else
-          div
             em
-              | The list of BioHackathons is unavailable just now, so no meeting can be
-              |  named; the editorial board can add it later.
+              | The list of BioHackathons could not be fetched just now; choose
+              |  “unknown” and the board can put it right.
         div
           strong
             | Review is a separate decision.&#32;
