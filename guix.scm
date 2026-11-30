@@ -303,11 +303,28 @@ its concept DOI, uploads the PDF and its sources, and publishes.")
 ;;   guix build -f guix.scm --with-source=preview-biohackrxiv-org=$PWD
 ;;
 ;; ($PWD and not ".": --with-source rejects a source that begins with a dot.)
+;; An escape hatch for a *deployment*: `PREVIEW_SOURCE=/path/to/checkout guix system
+;; container ...' builds the pages from that directory instead of from the pin.  A deploy
+;; script should deploy the tree it sits in, and a container built from the pin carries
+;; whatever the pin says -- which is how one came to be missing every page change since.
 (define %preview-commit
   "26c83e629572152db9b0fd300db7bf56ac2e031a")
 
 (define %source
-  (origin
+  (if (getenv "PREVIEW_SOURCE")
+      (local-file (getenv "PREVIEW_SOURCE")
+                  "preview-biohackrxiv-org"
+                  #:recursive? #t
+                  #:select? (lambda (file stat)
+                              (let ((rel (string-drop file (string-length
+                                                            (getenv "PREVIEW_SOURCE")))))
+                                (not (or (string-prefix? "/.git/" rel)
+                                         (string=? "/.git" rel)
+                                         (string-prefix? "/public/papers/" rel)
+                                         (string-prefix? "/log/" rel)
+                                         (string-prefix? "/tmp/" rel)
+                                         (string-suffix? ".sqlite" rel))))))
+      (origin
     (method git-fetch)
     (uri (git-reference
           (url "https://github.com/pjotrp/preview.biohackrxiv.org")
@@ -315,7 +332,7 @@ its concept DOI, uploads the PDF and its sources, and publishes.")
     (file-name (git-file-name "preview-biohackrxiv-org" "0.1.0"))
     (sha256
      (base32
-      "1ya7aasihanizihs9g49fszxz52qwj6k8ykv4m52w11ymd0za4zp"))))
+      "1ya7aasihanizihs9g49fszxz52qwj6k8ykv4m52w11ymd0za4zp")))))
 
 (define preview-biohackrxiv-org
   (package

@@ -30,9 +30,17 @@ for cloning a submitted repository, and enough tools to look at a broken contain
 Not inside: **the database and the ledger**.  Both live on the host under
 `$PREVIEW_DATA` (default `/srv/preview`), bind-mounted at `/var/lib/preview`, so a
 rebuilt container comes back to the same submissions and the same ledger, and losing
-a container is a rebuild rather than a loss.  Secrets are likewise outside: `/etc/preview/env`
-is bind-mounted read-only and sourced by the service before it starts — `SMTP_*`,
-`GH_TOKEN`, `LEDGER_PATH`, `PREVIEW_BASE_URL`.  Without that file the service still
+a container is a rebuild rather than a loss.  Secrets and deployment facts are likewise outside: `/etc/preview/env` is bind-mounted
+read-only and sourced by the service before it starts:
+
+```
+SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD SMTP_CA SMTP_FROM   # the relay it submits to
+EDITOR_EMAIL            # the board the review requests go to
+LEDGER_PATH             # the ledger repository it writes and pushes
+LEDGER_PUSH=0           # optional: write without pushing (a test instance)
+GH_TOKEN                # for that push; the same file, never the repository
+PREVIEW_BASE_URL        # the address mailed links should name
+```  Without that file the service still
 runs; it just cannot send mail or push, which is what a container started only to look
 at should do.
 

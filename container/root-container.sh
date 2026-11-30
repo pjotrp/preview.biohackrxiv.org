@@ -109,7 +109,15 @@ elif [ -e "$ROOTS/$NAME" ]; then
 	exit 1
 fi
 
+# The two application sources come from this checkout, not from the commits guix.scm pins:
+# a deploy script should deploy the tree it sits in.  (guix.scm's %preview-commit exists
+# for people who only have that file; without --with-source the container would carry
+# whatever that pin says, which is how a container came to be missing every page change
+# since.)  xiv-publish is a local-file of the sibling checkout already, so only the
+# application needs naming here.
 # shellcheck disable=SC2086
+PREVIEW_SOURCE=$(cd "$HERE/.." && pwd)
+export PREVIEW_SOURCE
 drv=$(guix system container -d --network -L "$HERE/.." $(flags) \
           "$HERE/$NAME.scm" | tail -1)
 case $drv in

@@ -1,5 +1,36 @@
 # Webapp in Ruby/Sinatra/Puma/Nginx for preview.biohackrxiv.org
 
+The service shows a paper and then asks the editorial board to look at it.  In order:
+
+```
+/                                  give a repository URL
+POST /gen-pdf                      clone it, render the PDF, show it in a frame
+/papers/:id/submit                 ask for a Zenodo token (the author's own)
+POST /publish/:id                  deposit it: create, new version, or nothing
+POST /papers/:id/notify            ask the board to review, and tell the submitter
+/editor/:token/:doi                the board: the PDF, Accept, Reject, a comment
+POST /editor/:token/:doi           record the decision (once, or again within 7 days)
+GET  /editor/:token/spam           close junk in one click, quietly
+```
+
+What this application does **not** do: send mail, talk to Zenodo, write the ledger.  All
+of that is `xiv-publish` (`../xiv-publish`), which it calls and whose JSON it renders.  The
+only things it owns are the pages, the staged work directory and the database it keeps in
+its state directory.
+
+Two rules the pages keep: **no e-mail address appears on a page** (the mails know who is
+who), and **no secret is in the store or the repository** — `SMTP_*`, `GH_TOKEN`,
+`LEDGER_PATH` and `PREVIEW_BASE_URL` come from the environment.
+
+A submission asks for two things: the submitter's e-mail address, which is used to
+confirm and to tell them the decision and is never published or deposited, and the
+BioHackathon the paper belongs to, from a list cached weekly by the tool (`xiv-publish
+meetings`, from bhxiv-index's `_data/meetings.yml`).
+
+To deploy it as a Guix system container, see [`container/README.md`](container/README.md).
+
+# Webapp in Ruby/Sinatra/Puma/Nginx for preview.biohackrxiv.org
+
 For testing:
 
 ```

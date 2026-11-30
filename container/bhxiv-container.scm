@@ -14,14 +14,18 @@
 ;;; TLS exactly as it does for the other containers, and sshd is on :2224 with the
 ;;; pinned keys, which is how the container is inspected without a shell on the host.
 ;;;
-;;; What it deliberately does not have: the database or the ledger inside the image.
+;;; What it talks to: the mail server on 587, Zenodo, the ledger repository over HTTPS,
+;; and GitHub weekly for the BioHackathon list.  What it deliberately does not have: the
+;; database or the ledger inside the image.
 ;;; /var/lib/preview is a bind mount of the host's directory (see the deploy script),
 ;;; so a rebuilt container comes back to the same submissions and the same ledger, and
 ;;; a lost container is a rebuild rather than a loss.
 ;;;
 ;;; Secrets are never in the store.  /etc/preview/env, bind-mounted read-only from the
 ;;; host when it exists, is sourced by the service before it starts: SMTP_*, GH_TOKEN,
-;;; LEDGER_PATH and PREVIEW_BASE_URL live there and nowhere else.  Without it the
+;;; LEDGER_PATH, LEDGER_PUSH, EDITOR_EMAIL and PREVIEW_BASE_URL live there and nowhere
+;;; else.  The service also fetches bhxiv-index's _data/meetings.yml once a week and
+;;; caches it in /var/lib/preview, so a submission form survives GitHub being down.  Without it the
 ;;; service still runs -- it just cannot send mail or push, which is the honest
 ;;; behaviour for a container started only to look at.
 
