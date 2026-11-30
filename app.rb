@@ -151,9 +151,26 @@ class BHXIV < Sinatra::Base
     # is derived by xiv-publish from the store, so that the text and the data it
     # describes live in one place.  These two calls are the whole of the
     # correspondence from here.
-    def review_request_mail(recid, base_url, deposit_action: nil)
+    # The meetings a new submission may name, from the cache the tool refreshes weekly.
+    # A failure is not fatal: the form renders without the dropdown rather than not at
+    # all, and says so.
+    def meetings_for_form
+      stdout, stderr, status = Open3.capture3('xiv-publish', 'meetings')
+      $logger.debug(stderr)
+      return [] unless status.success?
+      JSON.parse(stdout)['meetings'] || []
+    rescue StandardError => e
+      $logger.debug("meeting list unavailable: #{e.message}")
+      []
+    end
+
+    def review_request_mail(recid, base_url, deposit_action: nil, submitter: nil, meeting: nil)
       command = ['xiv-publish', 'review-request', recid.to_s, '--base-url', base_url]
       command += ['--deposit-action', deposit_action.to_s] if deposit_action
+      # Who submitted it, and for which BioHackathon: stored with the review, put in the
+      # board's mail, and the submitter gets a receipt.
+      command += ['--submitter', submitter.to_s.strip] unless submitter.to_s.strip.empty?
+      command += ['--meeting', meeting.to_s.strip] unless meeting.to_s.strip.empty?
       stdout, stderr, status = Open3.capture3(*command)
       $logger.debug(stderr)
       raise CommandError, "the review request could not be prepared: #{stderr}#{stdout}" unless status.success?
@@ -433,6 +450,7 @@ class BHXIV < Sinatra::Base
     rescue CommandError => e
       @error = e.message
     end
+    @meetings = meetings_for_form if @result
     slim :paper
   end
 
@@ -464,13 +482,17 @@ class BHXIV < Sinatra::Base
       # NOT @request: Sinatra keeps the Rack request there, and a Hash in its
       # place makes every later request.path_info explode.
       @review_request = review_request_mail(@result['recid'], base_url,
-                                           deposit_action: @result['action'])
+                                           deposit_action: @result['action'],
+                                           submitter: params[:submitter],
+                                           meeting: params[:meeting])
       mail = @review_request['mail'] || {}
       if mail['error']
         @notify_error = "the request was recorded but not sent: #{mail['error']}"
       else
         @notified = { 'to' => Array(mail['to']).join(', '), 'at' => mail['sent_at'],
                       'subject' => @review_request['subject'] }
+        receipt = @review_request['receipt'] || {}
+        @receipt = { 'to' => Array(receipt['to']).join(', ') } if receipt['sent_at']
         @review = { 'url_path' => @review_request['url_path'] }
       end
     rescue CommandError => e

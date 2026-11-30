@@ -76,6 +76,9 @@ html[lang="en"]
         | — #{@notified['to']} at #{@notified['at']}.
         br
         | Subject: #{@notified['subject']}
+        - if @receipt
+          br
+          | A receipt went to #{@receipt['to']}, saying the paper is in review.
         / T E S T I N G   A I D.  The editor link belongs in the mailed request, not
         / on a submitter's page.  Showing it here is convenient while the flow is
         / being tried out and must be removed, or put behind an environment check,
@@ -105,6 +108,31 @@ html[lang="en"]
         input type="hidden" name="sha256" value=@result['sha256']
         input type="hidden" name="submitted_at" value=@result['submitted_at']
         input type="hidden" name="repository" value=(@repository || (@staged && @staged['repository']))
+        div
+          label for="submitter"
+            strong
+              | Your e-mail address&#32;
+            | — the board replies to it, and a receipt goes there. It is kept by this
+            |  service and is not published or deposited.
+          br
+          input#submitter type="email" name="submitter" required="required" size="40" placeholder="you@example.org"
+        - unless @meetings.nil? || @meetings.empty?
+          div
+            label for="meeting"
+              strong
+                | BioHackathon this paper belongs to&#32;
+              | — the editorial board and the index both place a paper by its meeting.
+            br
+            select#meeting name="meeting"
+              option value="" (optional)
+              - @meetings.each do |meeting|
+                option value=meeting['tag']
+                  = "#{meeting['title']} (#{meeting['year']})"
+        - else
+          div
+            em
+              | The list of BioHackathons is unavailable just now, so no meeting can be
+              |  named; the editorial board can add it later.
         div
           strong
             | Review is a separate decision.&#32;
