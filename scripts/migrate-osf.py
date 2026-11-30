@@ -45,6 +45,10 @@ OSF_DOI = re.compile(r"^10\.37044/osf\.io/(?P<id>[A-Za-z0-9]+)(?:_v(?P<version>\
 # "Submitted: 07 Apr 2020" in the PDF's title block, as BioHackrXiv's own template
 # renders it.  This is the check that the PDF is the paper the post describes.
 SUBMITTED = re.compile(r"Submitted:\s*(\d{1,2} [A-Za-z]{3,9} \d{4})")
+# The title block of a BioHackrXiv render, as the template lays it out: the title, then
+# some of these, in whatever order the paper's header put them.
+BLOCK_MARKERS = ("BioHackathon series:", "Submitted:", "License:", "Published by",
+                 "DOI:")
 
 SKIP_KEYS = ("zenodo", "concept", "versions")
 
@@ -148,6 +152,22 @@ def osf_primary_file(preprint_id):
     return download, name
 
 
+def cached_pdf(path):
+    """A PDF already fetched, or (None, None).
+
+    The migration is re-run as its own bugs come out, and a PDF does not change because
+    a check was wrong: reusing what is on disk keeps those runs cheap and keeps OSF out
+    of it.  A file that is not a PDF is not reused -- that is a download that failed.
+    """
+    try:
+        payload = Path(path).read_bytes()
+    except OSError:
+        return None, None
+    if not payload.startswith(b"%PDF"):
+        return None, None
+    return payload, Path(path).name
+
+
 def pdf_text(pdf_path):
     tool = shutil.which("pdftotext")
     if tool is None:
@@ -187,6 +207,34 @@ def check_pdf(pdf_path, title, date):
         if printed and printed != date:
             notes.append(f"the paper was submitted {printed}, published {date}")
     return problems, notes
+
+
+def title_from_pdf(text):
+    """The paper's own title, as its first page prints it.
+
+    The record names the bytes it holds a digest of, so when the PDF and the post
+    disagree about the title the PDF is the authority: a record titled one thing and
+    hashed to another is a record that cannot be checked.  The title is the opening
+    lines, stopping at the title block's own furniture.
+    """
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()][:20]
+    picked = []
+    for line in lines:
+        if any(line.startswith(marker) for marker in BLOCK_MARKERS):
+            if picked:
+                break
+            continue                     # a series line printed above the title
+        if picked and looks_like_authors(line):
+            break
+        picked.append(line)
+    return " ".join(picked).strip()
+
+
+def looks_like_authors(line):
+    """`Danielle Welter1, Rafael Andrade Buono2, …`: names with affiliation digits."""
+    if line.count(",") < 2:
+        return False
+    return bool(re.search(r"[A-Za-z]\d", line))
 
 
 def normalise(text):
@@ -253,21 +301,26 @@ def migrate_one(fields, args, report):
         return
 
     entry = {"post": Path(fields["path"]).name, "doi": fields["doi"]}
-    download, pdf_name = osf_primary_file(match.group("id"))
-    if not download:
-        report["failed"].append(entry | {"why": pdf_name})
-        return
     verbatim = Path(args.pdfs) / (fields["doi"].replace("/", "_") + ".pdf")
-    try:
-        payload, _ = get(download)
-    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as error:
-        report["failed"].append(entry | {"why": f"download: {error}"})
-        return
-    if not payload.startswith(b"%PDF"):
-        report["failed"].append(entry | {"why": f"the download is not a PDF ({pdf_name})"})
-        return
-    verbatim.parent.mkdir(parents=True, exist_ok=True)
-    verbatim.write_bytes(payload)
+    payload, pdf_name = cached_pdf(verbatim)
+    if payload is None:
+        download, pdf_name = osf_primary_file(match.group("id"))
+        if not download:
+            report["failed"].append(entry | {"why": pdf_name})
+            return
+        try:
+            payload, _ = get(download)
+        except (urllib.error.HTTPError, urllib.error.URLError, OSError) as error:
+            report["failed"].append(entry | {"why": f"download: {error}"})
+            return
+        if not payload.startswith(b"%PDF"):
+            report["failed"].append(entry | {"why": f"the download is not a PDF ({pdf_name})"})
+            return
+        verbatim.parent.mkdir(parents=True, exist_ok=True)
+        verbatim.write_bytes(payload)
+        report["downloaded"] += 1
+    else:
+        entry["reused"] = str(verbatim.name)
     sha256 = hashlib.sha256(payload).hexdigest()
     entry |= {"pdf": str(verbatim.name), "bytes": len(payload), "sha256": sha256,
               "osf_file": pdf_name}
@@ -275,8 +328,15 @@ def migrate_one(fields, args, report):
     problems, notes = check_pdf(verbatim, fields["title"], parse_date_iso(fields["date"]))
     entry["notes"] = notes
     if problems:
-        report["mismatched"].append(entry | {"why": "; ".join(problems)})
-        return
+        printed = title_from_pdf(pdf_text(verbatim))
+        if not printed or not only_the_title_is_wrong(problems):
+            report["mismatched"].append(entry | {"why": "; ".join(problems)})
+            return
+        # The bytes are the paper's own; take the name they print.  The difference is
+        # reported, because a post and a deposit disagreeing is worth knowing about.
+        entry |= {"retitled": {"post": fields["title"], "pdf": printed}}
+        report["retitled"].append(entry)
+        fields = dict(fields, title=printed)
 
     record = record_for_post(fields, sha256, pdf_name)
     existing = already_recorded(record, args)
@@ -292,6 +352,10 @@ def migrate_one(fields, args, report):
             report["failed"].append(entry | {"why": "ledger import did not commit"})
             return
     report["migrated"].append(entry)
+
+
+def only_the_title_is_wrong(problems):
+    return all("title" in problem for problem in problems)
 
 
 def already_recorded(record, args):
@@ -357,7 +421,7 @@ def main(argv=None):
     if args.limit:
         posts = posts[: args.limit]
     report = {"posts": len(posts), "migrated": [], "skipped": [], "mismatched": [],
-              "failed": [], "write": args.write}
+              "retitled": [], "failed": [], "write": args.write, "downloaded": 0}
     for index, post in enumerate(posts, 1):
         try:
             fields = fields_from_post(post)
@@ -372,10 +436,11 @@ def main(argv=None):
         time.sleep(args.delay)
 
     summary = {key: len(report[key]) for key in
-               ("migrated", "skipped", "mismatched", "failed")}
+               ("migrated", "skipped", "mismatched", "retitled", "failed")}
     print(json.dumps({"summary": summary, "write": args.write,
+                      "downloaded": report["downloaded"],
                       **{key: report[key] for key in
-                         ("mismatched", "failed", "skipped")}, }, indent=2))
+                         ("retitled", "mismatched", "failed", "skipped")}, }, indent=2))
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=2) + "\n")
         print(f"  report: {args.report}", file=sys.stderr)
