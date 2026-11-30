@@ -41,7 +41,23 @@ html[lang="en"]
         = @review['title'] || @review['doi']
       span.spacer
       span.badge class=@review['status']
-        = @review['status']
+        - if @review['status'] == 'spam'
+          | rejected as spam
+        - else
+          = @review['status']
+    - if @spam
+      div.notice class=(@spam['changed'] ? 'ok' : 'warn')
+        - if @spam['changed']
+          strong
+            | Rejected as spam&#32;
+          | at #{@spam['at']}. Nobody was told: no mail goes to the submitter and none
+          |  comes back to you. A decision can be changed for seven days, so a misclick
+          |  is not final.
+        - else
+          strong
+            | Already closed&#32;
+          | — it was #{@review['status'] == 'spam' ? 'rejected as spam' : @review['status']}
+          |  at #{@review['decided_at']}, so this click changed nothing.
     - if @record_gone
       div.notice.error
         strong
@@ -121,7 +137,12 @@ html[lang="en"]
             | Reject
     - else
       div.decide
-        - if @review['decided_at']
+        - if @review['status'] == 'spam'
+          p
+            strong
+              | Closed as spam&#32;
+            | at #{@review['decided_at']}: no review was done and nobody was written to.
+        - elsif @review['decided_at']
           p
             strong
               | #{@review['status'].capitalize}&#32;

@@ -526,6 +526,27 @@ class BHXIV < Sinatra::Base
     pdf
   end
 
+  # A one-click rejection for mail that is not a paper.  It is a GET that changes
+  # something, which is normally wrong -- but the whole point is a single click from a
+  # mail client, and two things make it safe enough: it only works on a *pending* review,
+  # and a decision can be changed for seven days, so a misclick or a link-prefetching
+  # mail scanner can be undone by accepting afterwards.  Nobody is told anything.
+  get '/editor/:hash/spam' do
+    review, code = review_call('review-show', params[:hash].to_s)
+    halt 404, 'No such review.' unless code.zero? && review
+    decided, code = review_call('review-mark-spam', params[:hash].to_s)
+    @review = review
+    if code.zero?
+      @review = decided
+      @spam = { 'at' => decided['decided_at'], 'changed' => true }
+    elsif code == 3
+      @spam = { 'at' => review['decided_at'], 'changed' => false }
+    else
+      @error = 'The submission could not be marked as spam.'
+    end
+    slim :editor
+  end
+
   get '/editor/:hash/*' do
     @review = review_for(params[:hash], params['splat'].join('/'))
     halt 404, 'No such review. The link may be mistyped, or the paper may not be deposited.' if @review.nil?
