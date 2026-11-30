@@ -36,26 +36,30 @@ PREVIEW_DATA=${PREVIEW_DATA:-/srv/preview}
 # and sourced by the service; never in the store, never in this repository.
 PREVIEW_ENV=${PREVIEW_ENV_DIR:-/etc/preview}
 
+# The port is baked in at build time: the banner names it and the service binds it, so
+# they cannot drift.  Changing it means rebuilding (cheap, and mostly cached).
+export PREVIEW_PORT=${PREVIEW_PORT:-9292}
+
 flags() {
 	printf '%s' "--share=$PREVIEW_DATA=/var/lib/preview"
 	printf ' %s' "--expose=$PREVIEW_ENV=/etc/preview"
 }
 
 # A path that exists for *us* is not necessarily a path the daemon can see: when this
-# script is run inside a sandbox whose / is a tmpfs, only the bind-mounted work area
-# lives on a real filesystem, and a --share of anything else is dropped without a word.
-# So check where each path actually is, not just that it is there.
+# script runs inside a sandbox whose / is a tmpfs, only the bind-mounted work areas are
+# on the host's filesystem.  Asking for a filesystem *type* does not settle it (stat -f
+# says ext2/ext3 for both here), but the device does: a directory on the same device as
+# the sandbox root is inside the sandbox, and a bind mount of a host directory is not.
 host_visible() {
-	fstype=$(findmnt -n -o FSTYPE -T "$1" 2>/dev/null || echo unknown)
-	case $fstype in
-	tmpfs|ramfs|overlay|unknown)
-		echo "root-container.sh: $1 is on a $fstype filesystem" >&2
-		echo "  The container daemon runs on the host: it can only mount paths that exist" >&2
-		echo "  there.  Put the data under a bind-mounted directory (in this sandbox that is" >&2
-		echo "  ~/tmp/ai-root) and point PREVIEW_DATA/PREVIEW_ENV_DIR at it." >&2
-		return 1 ;;
-	esac
-	return 0
+	sandbox_dev=$(stat -c %d / 2>/dev/null || echo x)
+	path_dev=$(stat -c %d "$1" 2>/dev/null || echo y)
+	[ "$sandbox_dev" = "$path_dev" ] || return 0
+	echo "root-container.sh: $1 is on the sandbox's own root filesystem" >&2
+	echo "  The container daemon runs on the host: it can only mount paths that exist" >&2
+	echo "  there, and it drops the others without a word -- the container then writes" >&2
+	echo "  its database into its own ephemeral root.  Put the data under a bind-mounted" >&2
+	echo "  directory (in this sandbox that is ~/tmp/ai-root)." >&2
+	return 1
 }
 
 check_paths() {
@@ -69,6 +73,14 @@ check_paths() {
 			continue
 		fi
 		host_visible "$path" || status=1
+	# The daemon may have a private /tmp (PrivateTmp= or a namespace of its own),
+	# which no device number reveals: what is /tmp for us is another directory for it.
+	case $path in
+	/tmp/*)
+		echo "root-container.sh: warning: $path is under /tmp" >&2
+		echo "  If the daemon has a private /tmp, the mount is dropped silently." >&2
+		echo "  Prefer a path on the host's real filesystem (/srv/preview in production)." >&2 ;;
+	esac
 	done
 	[ "$status" -eq 0 ] || exit 1
 	# The service writes these; make sure the host user can have them created.
@@ -108,7 +120,7 @@ case $drv in
 esac
 
 out=$(guix build "$drv" --cores="$CORE" --root="$ROOTS/$NAME" | tail -1)
-printf '%-18s %s\n' "$NAME" "$(basename "$out")"
+printf '%-18s %s (web :%s)\n' "$NAME" "$(basename "$out")" "$PREVIEW_PORT"
 echo
 echo "start it with:"
 echo "  run-guix-container.rb --daemon 127.0.0.1:8989 --fingerprint 74f335bf $ROOTS/$NAME"

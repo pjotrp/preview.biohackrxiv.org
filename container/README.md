@@ -11,7 +11,7 @@ root-container.sh     build it, with a GC root named bhxiv-container
 ## Build and start
 
 ```sh
-./container/root-container.sh                      # -> containers/bhxiv-container
+PREVIEW_PORT=9292 ./container/root-container.sh     # -> containers/bhxiv-container
 run-guix-container.rb --daemon 127.0.0.1:8989 --fingerprint 74f335bf \
     $(./container/root-container.sh --hash)
 ssh -p 2224 -i ~/hello-container-key root@127.0.0.1
@@ -47,6 +47,12 @@ A store path cannot tell you which container it builds, and neither can a pid:
 
 All three read one Scheme variable, `%banner`, and the GC root built by
 `root-container.sh` carries the same name.
+
+The listening port is part of that: `PREVIEW_PORT` is a **build** parameter, so the
+banner names the port the service actually binds — it is exported by the service's
+start-up after the env file is read, which means `/etc/preview/env` can carry secrets
+but cannot make the banner lie.  A different port means a rebuild, which is cheap and
+mostly cached.
 
 ## The bind mounts are the fragile part
 

@@ -53,12 +53,18 @@
 ;;; It is the OS's `issue' field (a console), the sshd Banner (/etc/issue.net, before
 ;;; you authenticate) and the container-banner service's boot line (the daemon's log),
 ;;; and the GC root this container is built under carries the same name.
+;; The listening port is a *build* parameter, not something the environment may
+;; change afterwards: the banner names it, the service binds it, and a banner that
+;; says :9292 while the service listens on :9393 is worse than no banner.  Rebuilding
+;; is cheap and cached; lying is not.
+(define %port (or (getenv "PREVIEW_PORT") "9292"))
+
 (define %banner
-  "bhxiv-container -- BioHackrXiv preview service (web :9292, ssh :2224)
+  (string-append "bhxiv-container -- BioHackrXiv preview service (web :" %port ", ssh :2224)
 This is a container, not the host.  The submissions database and the ledger live on
 the host, bind-mounted at /var/lib/preview; secrets come from /etc/preview/env.
 The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
-")
+"))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The application, as a profile
@@ -109,9 +115,12 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
                           (string-append
                            "set -a; [ -r /etc/preview/env ] && . /etc/preview/env; "
                            "set +a; "
+                           ;; the banner named this port at build time, so this is
+                           ;; the port the service listens on: one fact, one place.
+                           "export PORT=" #$%port "; "
                            ". " #$%app-profile "/etc/profile; "
                            "export PREVIEW_WORKDIR=${PREVIEW_WORKDIR:-/var/lib/preview/work} "
-                           "PORT=${PORT:-9292} PREVIEW_HOST=${PREVIEW_HOST:-0.0.0.0} "
+                           "PREVIEW_HOST=${PREVIEW_HOST:-0.0.0.0} "
                            "XDG_STATE_HOME=${XDG_STATE_HOME:-/var/lib/preview/state}; "
                            "mkdir -p \"$PREVIEW_WORKDIR\" \"$XDG_STATE_HOME\"; "
                            "exec " #$(profile-bin "preview-web")))
