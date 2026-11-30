@@ -493,7 +493,6 @@ class BHXIV < Sinatra::Base
                       'subject' => @review_request['subject'] }
         receipt = @review_request['receipt'] || {}
         @receipt = { 'to' => Array(receipt['to']).join(', ') } if receipt['sent_at']
-        @review = { 'url_path' => @review_request['url_path'] }
       end
     rescue CommandError => e
       @notify_error = e.message
@@ -564,7 +563,9 @@ class BHXIV < Sinatra::Base
       if mail['error']
         @mail_error = "the decision was recorded, but the mail was not sent: #{mail['error']}"
       else
-        @mailed = { 'to' => Array(mail['to']).join(', '), 'at' => mail['sent_at'] }
+        # Deliberately not the address: a page shows what happened, the mail knows who
+        # it happened to.
+        @mailed = { 'at' => mail['sent_at'] }
       end
     when 3
       @error = 'This paper was already decided; a decision is taken once.'

@@ -66,7 +66,7 @@ html[lang="en"]
           | Recorded: this paper is #{@decided['status']}&#32;
         | at #{@decided['decided_at']}.
         - if @mailed
-          | &#32;The editorial board has been told by mail (#{@mailed['to']}).
+          | &#32;The editorial board and the submitter have been told by mail.
     - unless @decided
       div.notice.warn
         | Accepting or rejecting records the decision with your comment and mails it to
