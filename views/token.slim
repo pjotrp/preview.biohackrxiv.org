@@ -1,5 +1,8 @@
 html[lang="en"]
   head
+    style
+      | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
+      | .bhxiv-logo img { height: 40px; width: auto; }
     title
       | BioHackrXiv preview — submit to Zenodo
     link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
@@ -20,6 +23,7 @@ html[lang="en"]
       | .warn { background: #fff8e1; border-left: 4px solid #ffb300; padding: 0.8em 1em; margin: 1.2em 0; font-size: 0.95em; }
       | .error { background: #fdecea; border-left: 4px solid #d93025; padding: 0.8em 1em; margin: 1.2em 0; font-family: monospace; white-space: pre-wrap; }
   body
+    == slim(:_logo)
     .wrap
       h2
         | Submit this paper to Zenodo

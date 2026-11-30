@@ -1,5 +1,8 @@
 html[lang="en"]
   head
+    style
+      | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
+      | .bhxiv-logo img { height: 40px; width: auto; }
     title
       | BioHackrXiv preview service
     link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
@@ -38,6 +41,7 @@ html[lang="en"]
       |   return true;
       | }
   body
+    == slim(:_logo)
     .wrapper
       header
         div

@@ -21,6 +21,8 @@ html[lang="en"]
       | .facts { padding: 0.6em 1.2em; font-size: 0.9em; color: #333; }
       | .facts dt { font-weight: bold; display: inline; }
       | .facts dd { display: inline; margin: 0 1em 0 0.3em; }
+      | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
+      | .bhxiv-logo img { height: 40px; width: auto; }
       | iframe { display: block; width: 100%; height: 60vh; border: 0; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
       | .decide { padding: 1em 1.2em; background: #fafafa; }
       | .decide textarea { width: 100%; min-height: 6em; font-family: inherit; font-size: 1em; padding: 0.6em; box-sizing: border-box; }
@@ -32,6 +34,7 @@ html[lang="en"]
       | .btn-reject:hover { background-color: #8c1d18; }
   body
     div.bar
+      == slim(:_logo)
       span.title
         | Editorial review
       span.meta

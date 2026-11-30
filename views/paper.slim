@@ -21,9 +21,12 @@ html[lang="en"]
       | .notice .debug { color: #d93025; font-weight: bold; }
       | .notice .debug a { color: #d93025; }
       | .notice .debug code { background: #fdecea; }
+      | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
+      | .bhxiv-logo img { height: 40px; width: auto; }
       | iframe { display: block; width: 100%; height: calc(100vh - 120px); border: 0; }
   body
     div.bar
+      == slim(:_logo)
       span.title
         | Preview
       span.meta
@@ -73,12 +76,13 @@ html[lang="en"]
       div.notice.ok
         strong
           | Sent to the editorial board&#32;
-        | — #{@notified['to']} at #{@notified['at']}.
+        | — at #{@notified['at']}.
         br
         | Subject: #{@notified['subject']}
         - if @receipt
           br
-          | A receipt went to #{@receipt['to']}, saying the paper is in review.
+          | A receipt went to the submission to the address you gave, saying the paper
+          |  is in review.
         / T E S T I N G   A I D.  The editor link belongs in the mailed request, not
         / on a submitter's page.  Showing it here is convenient while the flow is
         / being tried out and must be removed, or put behind an environment check,
