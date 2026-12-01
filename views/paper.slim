@@ -90,7 +90,7 @@ html[lang="en"]
       / The form carries only what the tool cannot look up: the record this was
       / deposited as.  Title, authors, the abstract excerpt and the history now come
       / from the store, so they are no longer copied through hidden fields.
-      form.notice action="/papers/#{@id}/notify" method="post" onsubmit="return working(this.querySelector('[type=submit]'))"
+      form.notice action="/papers/#{@id}/notify" method="post" onsubmit="return working(event.submitter)"
         input type="hidden" name="recid" value=@result['recid']
         input type="hidden" name="record" value=@result['record']
         input type="hidden" name="action" value=@result['action']

@@ -1,17 +1,21 @@
 / What a slow button does while it is slow.  gen-pdf clones and renders, Zenodo takes a
 / minute, the review request writes a token and two mails: without this the button looks
-/ dead and the second click is a second submission.  A shared snippet so the four slow
-/ forms behave the same way.
+/ dead and the second click is a second submission.
+/
+/ The trap, met the hard way: a <button name="decision" value="reject"> carries form data
+/ in `value', and appending " …" to it posted `decision=reject …' and the server refused
+/ the decision.  So the label is changed with textContent for a button -- or left to the
+/ ::after rule below -- and only an <input type=submit>, whose value is its label, is
+/ rewritten.
 style
   | .btn-busy { background-color: #8a6d00 !important; cursor: progress; }
-  | .btn-busy::after { content: " …"; }
+  | button.btn-busy::after { content: " …"; }
   | .btn-busy[disabled] { opacity: 0.85; }
 script
   | function working(button) {
   |   if (!button) return true;
   |   button.classList.add('btn-busy');
-  |   if (button.value) { button.value = button.value + ' …'; }
-  |   else { button.textContent = button.textContent + ' …'; }
+  |   if (button.tagName === 'INPUT') { button.value = button.value + ' …'; }
   |   /* Disabled a moment later, not now: some browsers cancel the submission if the
   |      button that triggered it is disabled inside the submit handler. */
   |   setTimeout(function () { button.disabled = true; }, 50);
