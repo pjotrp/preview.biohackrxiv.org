@@ -45,6 +45,22 @@ html[lang="en"]
           | rejected as spam
         - else
           = @review['status']
+
+    / What the spam check found, before the reviewer decides: a signal, with its reasons.
+    - if @review['spam'] && @review['spam'] != 'no'
+      div.notice class=(@review['spam'] == 'yes' ? 'error' : 'warn')
+        strong
+          | Spam check: #{@review['spam']}&#32;
+        | — a signal, not a decision.&#32;
+        - (Array(@review['spam_reasons'])).each do |reason|
+          br
+          | &#8226;&#32;
+          = reason['text']
+    - elsif @review['spam'] == 'no'
+      div.notice.ok
+        strong
+          | Spam check: no&#32;
+        | — the authors are known to the journal and the meeting agrees.
     - if @spam
       div.notice class=(@spam['changed'] ? 'ok' : 'warn')
         - if @spam['changed']
