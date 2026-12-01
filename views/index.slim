@@ -1,5 +1,6 @@
 html[lang="en"]
   head
+    == slim(:_busy)
     style
       | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
       | .bhxiv-logo img { height: 40px; width: auto; }
@@ -91,7 +92,7 @@ html[lang="en"]
                 | Use this service by providing your repository URL below to generate a
                 |  PDF preview, and submit it to Zenodo from the preview page
         div
-          form#preview-form[action="gen-pdf" accept-charset="UTF-8" method="POST" onsubmit="return validateForm()"]
+          form#preview-form[action="gen-pdf" accept-charset="UTF-8" method="POST" onsubmit="return validateForm() && working(event.submitter)"]
             .option-box
               h4 Your paper's repository
               .form-group style="margin: 0;"

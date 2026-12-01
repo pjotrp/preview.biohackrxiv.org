@@ -1,5 +1,6 @@
 html[lang="en"]
   head
+    == slim(:_busy)
     style
       | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
       | .bhxiv-logo img { height: 40px; width: auto; }
@@ -56,7 +57,7 @@ html[lang="en"]
         |  It is not written to a file, not put in a cookie, not kept in the database
         |  and not logged. Once the record is published the token can be revoked in
         |  the same Zenodo settings page.
-      form method="post" action="/publish/#{@id}" autocomplete="off"
+      form method="post" action="/publish/#{@id}" autocomplete="off" onsubmit="return working(event.submitter)"
         label for="token"
           | Your Zenodo personal access token
         input#token[name="token" type="password" autocomplete="off" spellcheck="false" required="required" placeholder="paste the token here"]

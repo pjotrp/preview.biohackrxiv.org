@@ -3,6 +3,7 @@ html[lang="en"]
     title
       | BioHackrXiv preview
     link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
+    == slim(:_busy)
     style
       | body { margin: 0; }
       | .bar { display: flex; align-items: center; gap: 1em; padding: 0.8em 1.2em; background: #f8f9fa; border-bottom: 1px solid #ddd; font-family: sans-serif; }
@@ -89,7 +90,7 @@ html[lang="en"]
       / The form carries only what the tool cannot look up: the record this was
       / deposited as.  Title, authors, the abstract excerpt and the history now come
       / from the store, so they are no longer copied through hidden fields.
-      form.notice action="/papers/#{@id}/notify" method="post"
+      form.notice action="/papers/#{@id}/notify" method="post" onsubmit="return working(this.querySelector('[type=submit]'))"
         input type="hidden" name="recid" value=@result['recid']
         input type="hidden" name="record" value=@result['record']
         input type="hidden" name="action" value=@result['action']
