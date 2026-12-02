@@ -1,0 +1,47 @@
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0NoMethodError: undefined method `json' for #<BHXIV:0x00000000020b7e88>
+Did you mean?  JSON
+	/export/local/iwrk/opensource/code/jro/preview.biohackrxiv.org/app.rb:129:in `block in <class:BHXIV>'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1636:in `call'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1636:in `block in compile!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:987:in `block (3 levels) in route!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1006:in `route_eval'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:987:in `block (2 levels) in route!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1035:in `block in process_route'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1033:in `catch'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1033:in `process_route'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:985:in `block in route!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:984:in `each'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:984:in `route!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1098:in `block in dispatch!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1072:in `block in invoke'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1072:in `catch'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1072:in `invoke'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1095:in `dispatch!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:919:in `block in call!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1072:in `block in invoke'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1072:in `catch'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1072:in `invoke'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:919:in `call!'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:908:in `call'
+	/gnu/store/72nihpcjvqi9ai54q6kma5q6wra64yrd-ruby-rack-protection-2.0.8.1/lib/ruby/vendor_ruby/gems/rack-protection-2.0.8.1/lib/rack/protection/xss_header.rb:18:in `call'
+	/gnu/store/72nihpcjvqi9ai54q6kma5q6wra64yrd-ruby-rack-protection-2.0.8.1/lib/ruby/vendor_ruby/gems/rack-protection-2.0.8.1/lib/rack/protection/path_traversal.rb:16:in `call'
+	/gnu/store/72nihpcjvqi9ai54q6kma5q6wra64yrd-ruby-rack-protection-2.0.8.1/lib/ruby/vendor_ruby/gems/rack-protection-2.0.8.1/lib/rack/protection/json_csrf.rb:26:in `call'
+	/gnu/store/72nihpcjvqi9ai54q6kma5q6wra64yrd-ruby-rack-protection-2.0.8.1/lib/ruby/ven100  6370  100  6370    0     0    983      0  0:00:06  0:00:06 --:--:--  1491
+dor_ruby/gems/rack-protection-2.0.8.1/lib/rack/protection/base.rb:50:in `call'
+	/gnu/store/72nihpcjvqi9ai54q6kma5q6wra64yrd-ruby-rack-protection-2.0.8.1/lib/ruby/vendor_ruby/gems/rack-protection-2.0.8.1/lib/rack/protection/base.rb:50:in `call'
+	/gnu/store/72nihpcjvqi9ai54q6kma5q6wra64yrd-ruby-rack-protection-2.0.8.1/lib/ruby/vendor_ruby/gems/rack-protection-2.0.8.1/lib/rack/protection/frame_options.rb:31:in `call'
+	/gnu/store/kxb16zz0f9lflmsz2r56a1arll8g94kl-ruby-rack-2.2.3/lib/ruby/vendor_ruby/gems/rack-2.2.3/lib/rack/null_logger.rb:11:in `call'
+	/gnu/store/kxb16zz0f9lflmsz2r56a1arll8g94kl-ruby-rack-2.2.3/lib/ruby/vendor_ruby/gems/rack-2.2.3/lib/rack/head.rb:12:in `call'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/show_exceptions.rb:22:in `call'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:194:in `call'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1951:in `call'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1503:in `block in call'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1730:in `synchronize'
+	/gnu/store/ccpx0laidp3ap2sjri5c3pdv38bl2i2c-ruby-sinatra-2.0.8.1/lib/ruby/vendor_ruby/gems/sinatra-2.0.8.1/lib/sinatra/base.rb:1503:in `call'
+	/gnu/store/y2ml9wi7zsm638aqkmkyvv47ihpkqwmi-ruby-puma-3.9.1/lib/ruby/vendor_ruby/gems/puma-3.9.1/lib/puma/configuration.rb:224:in `call'
+	/gnu/store/y2ml9wi7zsm638aqkmkyvv47ihpkqwmi-ruby-puma-3.9.1/lib/ruby/vendor_ruby/gems/puma-3.9.1/lib/puma/server.rb:602:in `handle_request'
+	/gnu/store/y2ml9wi7zsm638aqkmkyvv47ihpkqwmi-ruby-puma-3.9.1/lib/ruby/vendor_ruby/gems/puma-3.9.1/lib/puma/server.rb:435:in `process_client'
+	/gnu/store/y2ml9wi7zsm638aqkmkyvv47ihpkqwmi-ruby-puma-3.9.1/lib/ruby/vendor_ruby/gems/puma-3.9.1/lib/puma/server.rb:299:in `block in run'
+	/gnu/store/y2ml9wi7zsm638aqkmkyvv47ihpkqwmi-ruby-puma-3.9.1/lib/ruby/vendor_ruby/gems/puma-3.9.1/lib/puma/thread_pool.rb:120:in `block in spawn_thread'

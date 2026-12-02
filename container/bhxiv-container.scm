@@ -122,6 +122,13 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
                            ;; the banner named this port at build time, so this is
                            ;; the port the service listens on: one fact, one place.
                            "export PORT=" #$%port "; "
+                           ;; Python finds no CA store in a container (/etc/ssl/certs does
+                           ;; not exist) and this profile's etc/profile exports no
+                           ;; SSL_CERT_* either -- measured, and the reason a deposit failed
+                           ;; with "unable to get local issuer certificate".  nss-certs is
+                           ;; in the profile; say where.
+                           "export SSL_CERT_DIR=" #$%app-profile "/etc/ssl/certs; "
+                           "export SSL_CERT_FILE=" #$%app-profile "/etc/ssl/certs/ca-certificates.crt; "
                            ". " #$%app-profile "/etc/profile; "
                            "export PREVIEW_WORKDIR=${PREVIEW_WORKDIR:-/var/lib/preview/work} "
                            "PREVIEW_HOST=${PREVIEW_HOST:-0.0.0.0} "
