@@ -1,0 +1,48 @@
+html[lang="en"]
+  head
+    title
+      | BioHackrXiv preview — nothing staged
+    link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
+    style
+      | body { margin: 0; }
+      | .bar { display: flex; align-items: center; gap: 1em; padding: 0.8em 1.2em; background: #f8f9fa; border-bottom: 1px solid #ddd; font-family: sans-serif; }
+      | .bar .title { font-weight: bold; }
+      | .bar .spacer { flex: 1; }
+      | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
+      | .bhxiv-logo img { height: 40px; width: auto; }
+      | .body { max-width: 40em; margin: 3em auto; padding: 0 1.2em; font-family: sans-serif; line-height: 1.6; }
+      | .body h2 { margin-bottom: 0.2em; }
+      | .body p.lead { color: #555; margin-top: 0; }
+      | .body ol { padding-left: 1.2em; }
+      | .body li { margin: 0.5em 0; }
+      | .btn-back { display: inline-block; background-color: #1a7f37; color: white; padding: 0.7em 1.4em; border-radius: 4px; text-decoration: none; margin-top: 1em; }
+  body
+    div.bar
+      == slim(:_logo)
+      span.title
+        | Preview
+      span.spacer
+      a.btn-back href="/"
+        | Render a repository
+    div.body
+      h2 This preview is no longer here
+      p.lead
+        | Nothing is staged under
+        code<> = @id
+        | .
+      p
+        | A preview belongs to one generation of one paper: the working copy is
+        |  temporary, and it is removed when the paper is deposited or when the
+        |  service cleans up. The repository is what lasts, so the way back is to
+        |  render it again.
+      ol
+        li
+          | Open the
+          a<> href="/" front page
+          | and give the repository URL you submitted from.
+        li
+          | A new preview is rendered from the same sources, with the same PDF, and
+          |  you can deposit or ask the board to review from there.
+      p
+        | If you already deposited this paper, its record is what to share — the
+        |  preprint index and the submitted repository both name it.

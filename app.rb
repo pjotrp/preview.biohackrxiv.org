@@ -27,6 +27,13 @@ configure {
 class CommandError < StandardError
 end
 
+# A paper that has no staged working copy is not an error: the directory is
+# temporary by design and survives only until the deposit succeeds or the
+# operator cleans it up.  Saying so with a 404 is the honest answer, and it keeps
+# `/papers/<id>` from looking like a fault in the service.
+class NotStaged < CommandError
+end
+
 def system_log(cmd)
   $logger.debug("Invoking: #{cmd}\n")
   result = `#{cmd} 2>&1`
@@ -85,7 +92,7 @@ class BHXIV < Sinatra::Base
 
     def staged(id)
       path = staged_path(id)
-      raise CommandError, "Nothing staged under #{id}" unless File.exist?(path)
+      raise NotStaged, "nothing is staged under #{id}" unless File.exist?(path)
       JSON.parse(File.read(path))
     end
 
@@ -122,6 +129,12 @@ class BHXIV < Sinatra::Base
     def preview(id)
       @id = id
       @staged = staged(id)
+    rescue NotStaged
+      # Sinatra matches `error` handlers on the exact exception class, and a
+      # handler here would depend on that dispatch; halting is the same answer
+      # without the guessing, and it carries the 404 with it.
+      status 404
+      halt slim(:notstaged)
       @paper_dir = @staged['paper_dir']
       @repository = @staged['repository'] || @staged['source'] || @paper_dir
     end
@@ -354,6 +367,15 @@ class BHXIV < Sinatra::Base
     set :count_events, 0
     set :count_papers, 0
     set :count_authors, 0
+  end
+
+  error NotStaged do
+    # Nothing to show, and nobody at fault: this page belongs to one generation
+    # of one paper, and that generation is gone.  The repository is the durable
+    # thing, so the way back is to render it again.
+    status 404
+    @id = env['sinatra.error'].message[/under (.+)\z/, 1]
+    slim :notstaged
   end
 
   error CommandError do
