@@ -14,4 +14,15 @@
   #:declarative? #f
   #:export (preview-biohackrxiv-org xiv-publish bhxiv-gen-pdf))
 
-(load (string-append (dirname (current-filename)) "/../guix.scm"))
+;;; `current-filename' is #f here on some Guile versions: a module loaded from the load
+;;; path can come from a compiled .go, and then there is no source file to ask.  Guix
+;;; 1.5/Guile 3.0.10 on ischia does exactly that, and `(dirname #f)' is a hard error
+;;; while evaluating the container definition.  Ask the load path instead, and keep
+;;; `current-filename' for when it does answer.
+(define %here
+  (or (and (current-filename) (dirname (current-filename)))
+      (let ((found (search-path %load-path "container/packages.scm")))
+        (and found (dirname found)))
+      "."))
+
+(load (string-append %here "/../guix.scm"))
