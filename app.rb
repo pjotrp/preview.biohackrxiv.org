@@ -13,7 +13,9 @@ require 'tmpdir'
 require 'time'    ;# Time#iso8601
 require 'shellwords'
 require 'uri'
-require 'lib/api'    ;# the JSON API's envelope, version record and URL reading
+require 'lib/api'      ;# the JSON API's envelope, version record and URL reading
+require 'lib/problems' ;# every way this service says no, in one dictionary
+require 'lib/renderer' ;# the one path from a repository to a PDF
 
 $logger = Logger.new(STDOUT)
 $logger.level = Logger::DEBUG
@@ -61,22 +63,7 @@ end
 
 class BHXIV < Sinatra::Base
   helpers do
-    def create_workdir(id)
-      workdir = "/tmp/#{id}"
-      FileUtils.mkdir(workdir)
-      workdir
-    end
 
-    def stage_gitrepo(id, git_url)
-      workdir = create_workdir(id)
-      system_log("git clone --depth 1 -c core.askPass=echo #{git_url} #{workdir}/#{File.basename(git_url)}")
-    end
-
-    def create_outdir(id)
-      outdir_path = File.dirname(__FILE__) + "/public/papers/#{id}"
-      FileUtils.mkdir_p(outdir_path)
-      outdir_path
-    end
 
     # Where the staged paper is, so that the publish route can find it later
     # without guessing at the uuid directory layout.
@@ -331,29 +318,14 @@ class BHXIV < Sinatra::Base
       $logger.debug("cleanup of #{id} failed: #{e.message}")
     end
 
-    # A render is recorded twice over: in xiv-publish's store (which survives this
-    # container) and in the visitor's own cookie, which is all the front page is allowed
-    # to know about anybody else.
-    def record_render(repository, started_at, started, outcome, paper_id: nil,
-                      pdf_bytes: nil, error: nil)
-      seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
-      cookie = { value: repository, path: '/', max_age: 60 * 60 * 24 * 30, same_site: :lax }
-      response.set_cookie('last_repo', cookie)
-      if outcome == 'ok'
-        response.set_cookie('last_render',
-                            value: seconds.to_s, path: '/',
-                            max_age: 60 * 60 * 24 * 30, same_site: :lax)
-      else
-        response.delete_cookie('last_render', path: '/')
-      end
-      # The rendered PDF, to have a size next to the duration: gen_pdf returns the URL
-      # it will be served at, not a path, so the file is looked up where it was written.
-      if paper_id
-        served = File.join(settings.public_folder, 'papers', paper_id, 'paper.pdf')
-        pdf_bytes = File.size(served) if File.exist?(served)
-      end
+    # A render is recorded in xiv-publish's store, which survives this container: the timing,
+    # whether it rendered, and the refusal when it did not.  One caller for both interfaces --
+    # the renderer hands its Result here -- because a render that one of them records and the
+    # other forgets is a timing table nobody can trust.
+    def record_render(repository, started_at, _started, outcome, paper_id: nil,
+                      pdf_bytes: nil, error: nil, seconds: nil)
       command = ['xiv-publish', 'render', '--record',
-                 '--repository', repository, '--seconds', seconds.to_s,
+                 '--repository', repository.to_s, '--seconds', seconds.to_s,
                  '--outcome', outcome, '--started-at', started_at.utc.iso8601]
       command += ['--paper-id', paper_id] if paper_id
       command += ['--pdf-bytes', pdf_bytes.to_s] if pdf_bytes
@@ -366,6 +338,41 @@ class BHXIV < Sinatra::Base
       $logger.debug("could not record the render: #{e.class}: #{e.message}")
     end
 
+    # The renderer is the one path to a PDF; both interfaces call it and differ only in how
+    # they present the Result.  The callbacks are what keeps the interfaces out of it: where a
+    # preview is remembered (so /papers/<id> and the deposit can find it) and what is recorded
+    # (the timing, and for a browser the cookie that remembers what was typed).
+    def renderer
+      Preview::Renderer.new(
+        command: 'gen-pdf',
+        logger: $logger,
+        on_staged: ->(id, paper_dir, pdf_path, repository) {
+          remember_staged(id, paper_dir, pdf_path, repository)
+        },
+        record: ->(result) { record_render_result(result) })
+    end
+
+    # record_render_result is the only place a render is recorded, whichever interface asked
+    # for it.  The cookie is for the browser's front page: set only for a page request, so an
+    # API client is not handed a cookie it never asked for.
+    def record_render_result(result)
+      record_render(result.repository, result.started_at || Time.now.utc, nil,
+                    result.ok ? 'ok' : 'failed',
+                    seconds: result.seconds, paper_id: result.ok ? result.id : nil,
+                    pdf_bytes: result.bytes,
+                    error: result.ok ? nil : "#{result.code}: #{result.message}")
+      return if request.path_info.to_s.start_with?('/api/')
+      cookie = {value: result.repository.to_s, path: '/', max_age: 60 * 60 * 24 * 30,
+                same_site: :lax}
+      response.set_cookie('last_repo', cookie)
+      if result.ok
+        response.set_cookie('last_render', value: result.seconds.to_s, path: '/',
+                            max_age: 60 * 60 * 24 * 30, same_site: :lax)
+      else
+        response.delete_cookie('last_render', path: '/')
+      end
+    end
+
     # Copy and paste from Word or from a PDF brings characters that carry no meaning
     # and cannot be typeset: LRM/RLM, the bidi overrides, zero-width spaces, the word
     # joiner, a BOM.  pdflatex refuses the whole paper for one of them --
@@ -375,36 +382,7 @@ class BHXIV < Sinatra::Base
     # LaTeX template (see guix.scm): those the author meant to write.
     INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/.freeze
 
-    def strip_invisible_characters(path)
-      text = File.read(path, encoding: 'UTF-8')
-      cleaned = text.gsub(INVISIBLE, '')
-      return if cleaned == text
-      File.write(path, cleaned)
-      $logger.debug("removed #{text.length - cleaned.length} invisible character(s) from #{path}")
-    rescue ArgumentError => e
-      # Not UTF-8: say so rather than render mojibake.
-      raise CommandError, "paper.md is not valid UTF-8: #{e.message}"
-    end
 
-    def gen_pdf(id, git_url = nil)
-      # Find paper.md
-      glob = "/tmp/#{id}/**/paper.md"
-      $logger.debug(glob)
-      files = Dir.glob(glob)
-      if files.size < 1
-        raise CommandError, "Can not find a paper.md in directory structure!"
-      end
-      paper_dir = File.dirname(files.first)
-      strip_invisible_characters(files.first)
-      # Prepare output dir
-      outdir = create_outdir(id)
-      pdf_path = "#{outdir}/paper.pdf"
-      # Generate
-      system_log("gen-pdf #{paper_dir} #{pdf_path}")
-      remember_staged(id, paper_dir, pdf_path, git_url)
-      # Return pdf_path      "/papers/#{id}/paper.pdf"
-      "/papers/#{id}/paper.pdf"
-    end
   end
 
   configure do
@@ -527,50 +505,29 @@ class BHXIV < Sinatra::Base
     reading = PreviewAPI.read_repository(body['repository'] || body[:repository])
     api_problem 400, reading[:error] if reading[:error]
 
-    url = reading[:url]
-    heads, stderr, status = Open3.capture3('git', 'ls-remote', '--heads', url)
-    unless status.success?
-      api_problem 422, 'unreachable_repository',
-                  repository: url, detail: stderr.to_s.strip.lines.first.to_s.strip
+    result = renderer.call(reading[:url])
+    if result.ok
+      served = File.join(settings.public_folder, 'papers', result.id, 'paper.pdf')
+      api_ok({'repository' => result.repository,
+              'paper_md' => result.paper_md,
+              'id' => result.id,
+              'pdf' => "/papers/#{result.id}/paper.pdf",
+              'bytes' => result.bytes,
+              'seconds' => result.seconds},
+             notes: ['The PDF is at data.pdf. To deposit it, open /papers/<id> in a browser: '                      'a deposit needs your own Zenodo token, and nothing here holds one.'],
+             next_calls: [{method: 'GET', href: "/papers/#{result.id}/paper.pdf",
+                           description: 'the rendered PDF'},
+                          {method: 'POST', href: '/api/gen-pdf',
+                           description: 'render again after changing the paper'}])
+    else
+      # A refusal is the answer, not a failure of the service: 422 with the code, the sentence
+      # and the hint, and the renderer's own output as `detail` for whoever can read it.
+      api_send 422, PreviewAPI.problem_body(result.as_problem, meta: api_meta,
+                                            state: 'partial',
+                                            notes: [result.message.to_s],
+                                            next_calls: [{method: 'POST', href: '/api/gen-pdf',
+                                                          description: 'render again after fixing the paper'}])
     end
-    branches = heads.lines.map { |line| line.split("	").last.to_s.strip.sub(%r{\Arefs/heads/}, '') }
-
-    # The default branch, not the first one alphabetically: a repository carrying a stale
-    # branch would otherwise be read from the wrong place, and the answer would name a
-    # branch the caller never mentioned.
-    symref = `git ls-remote --symref #{Shellwords.escape(url)} HEAD 2>/dev/null`
-    default_branch = symref[/^ref: refs\/heads\/(\S+)\s+HEAD/, 1] || branches.first
-
-    # The paper is a directory holding paper.md.  `git ls-tree` reads a local repository
-    # only, so the answer needs the tree itself: a shallow clone without blobs is a second
-    # of network and the same thing the renderer will do, and it is what turns "this
-    # repository exists" into "this repository is a paper".
-    paper_md = []
-    Dir.mktmpdir('bhxiv-api') do |dir|
-      tree = File.join(dir, 'tree')
-      cloned, clone_err, clone_status = Open3.capture3(
-        'git', 'clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--quiet',
-        '--branch', default_branch, url, tree)
-      unless clone_status.success?
-        api_problem 422, 'unreachable_repository',
-                    repository: url, detail: clone_err.to_s.strip.lines.first.to_s.strip
-      end
-      listing, _err, listing_status = Open3.capture3('git', '-C', tree, 'ls-tree', '-r',
-                                                     '--name-only', 'HEAD')
-      if listing_status.success?
-        paper_md = listing.to_s.lines.map(&:strip).select { |path| path.end_with?('paper.md') }
-      end
-    end
-    api_problem 422, 'no_paper', repository: url, default_branch: default_branch if paper_md.empty?
-
-    api_ok({'repository' => url, 'owner' => reading[:owner],
-            'repository_name' => reading[:repository],
-            'default_branch' => default_branch, 'branches' => branches,
-            'paper_md' => paper_md.first},
-           notes: ['The repository is public and holds a paper.md, so it can be rendered.',
-                   'Rendering over the API (the PDF and the diagnostics that say how to fix '                    'a paper) is not implemented yet: use the web form at / for now.'],
-           next_calls: [{method: 'GET', href: '/api/version',
-                         description: 'which build answered this'}])
   end
 
   get '/' do
@@ -597,47 +554,33 @@ class BHXIV < Sinatra::Base
   end
 
   post '/gen-pdf' do
-    # Only a repository URL is accepted: a paper is deposited from a repository,
-    # so that the record can name it and a later submission can find it again.
+    # The same renderer the API calls; only the presentation differs.  A repository URL is the
+    # only input, because a paper is deposited from its repository and the record has to be
+    # able to name it again later.
     $logger.debug(params)
     git_url = params[:repository].to_s.strip
     if git_url.empty?
       status 400
-      @error_msg = 'Please provide the URL of the repository that holds your paper.md. ' \
-                   'A paper is deposited from its repository, so that the record can ' \
-                   'name it and a later submission can find it again.'
+      @error_msg = Preview::Problems.fetch('missing_repository')['message'] + ' ' +
+                   Preview::Problems.fetch('missing_repository')['hint']
       halt slim(:error)
     end
 
-    id = SecureRandom.uuid
-    started_at = Time.now.utc
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    begin
-      stage_gitrepo(id, git_url)
-      pdf_path = gen_pdf(id, git_url)
-      record_render(git_url, started_at, started, 'ok',
-                    paper_id: File.basename(File.dirname(pdf_path.to_s)))
-    rescue CommandError => e
-      record_render(git_url, started_at, started, 'failed',
-                    error: e.message.to_s.lines.first.to_s.strip)
-      # 422, not 502: this is the submission's fault (a repository without
-      # biohackathon_name, a LaTeX error in its paper.md), and a 5xx answer is
-      # replaced by Cloudflare's own error page -- so the one piece of text that
-      # tells the submitter what to fix never reaches them.  A 4xx body is passed
-      # through untouched, and it is still a refusal rather than a success.
-      status 422
-      @error_msg = e.message
-      halt slim(:error)
-    end
-
-    if pdf_path
-      # Show the PDF in a frame with a Submit button rather than sending the PDF
-      # itself: publishing is a decision, and it belongs on the preview.
-      redirect "/papers/#{File.basename(File.dirname(pdf_path))}"
+    result = renderer.call(git_url)
+    if result.ok
+      # Show the PDF in a frame with a Submit button rather than sending the PDF itself:
+      # publishing is a decision, and it belongs on the preview.
+      redirect "/papers/#{result.id}"
     else
-      # The renderer answered without a PDF and without an error: that is ours, not
-      # the submitter's, so it stays a 5xx.
-      status 500
+      # 422, not 502: this is the submission's fault (a repository without biohackathon_name,
+      # a character LaTeX cannot typeset), and a 5xx answer is replaced by Cloudflare's own
+      # error page -- so the one piece of text that tells the submitter what to fix never
+      # reaches them.  The words are the API's words, from the same dictionary.
+      status 422
+      @error_msg = result.message.to_s
+      @error_hint = result.hint.to_s
+      @error_detail = result.detail.to_s
+      halt slim(:error)
     end
   end
 
@@ -649,6 +592,16 @@ class BHXIV < Sinatra::Base
 
   # The deposit asks for the caller's Zenodo token first: the record belongs in
   # their account, and this service has no business holding a token of its own.
+  # The PDF is served from the path the renderer recorded, not from a directory convention:
+  # a render belongs to one temporary directory, and the URL has to outlive the choice of
+  # where that directory is.
+  get '/papers/:id/paper.pdf' do
+    @id = params[:id]
+    pdf = staged_or_empty(@id)['pdf'].to_s
+    halt 404, 'No PDF is staged under that id.' if pdf.empty? || !File.exist?(pdf)
+    send_file pdf, type: 'application/pdf', disposition: 'inline'
+  end
+
   get '/papers/:id/submit' do
     @id = params[:id]
     preview(@id)

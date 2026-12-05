@@ -13,6 +13,7 @@ require 'minitest'
 require 'minitest/autorun'
 
 require_relative '../lib/api'
+require_relative '../lib/problems'
 
 class RepositoryReadingTest < Minitest::Test
   def read(value)
@@ -55,21 +56,21 @@ end
 
 class ProblemTest < Minitest::Test
   def test_every_code_carries_a_message_and_a_hint
-    PreviewAPI::REPOSITORY_PROBLEMS.each do |code, entry|
+    Preview::Problems::REPOSITORY.each do |code, entry|
       refute_empty entry['message'], code
       refute_empty entry['hint'], "#{code} has no hint: a caller cannot act on it"
     end
   end
 
   def test_a_problem_says_which_repository_it_is_about
-    problem = PreviewAPI.problem('not_github', repository: 'https://gitlab.com/o/r')
+    problem = Preview::Problems.problem('not_github', repository: 'https://gitlab.com/o/r')
     assert_equal 'not_github', problem[:code]
     assert_equal 'https://gitlab.com/o/r', problem[:repository]
     refute_empty problem[:hint]
   end
 
   def test_an_unknown_code_still_answers_something_readable
-    problem = PreviewAPI.problem('something_new')
+    problem = Preview::Problems.problem('something_new')
     assert_equal 'something_new', problem[:code]
     assert_equal 'something new', problem[:message]
   end

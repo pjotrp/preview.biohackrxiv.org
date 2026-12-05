@@ -127,6 +127,18 @@ module PreviewAPI
     }
   end
 
+  # problem_body is the failure envelope: the code and words from the shared dictionary, next
+  # to the same meta a success carries -- so a client reads one shape either way, and a
+  # `partial` state can still carry notes and a suggested next call.
+  def self.problem_body(problem, meta:, state: 'partial', notes: [], next_calls: [])
+    {
+      'data' => {'problem' => problem},
+      'meta' => {'state' => state, 'took_ms' => meta[:took_ms], 'request_id' => meta[:request_id]},
+      'notes' => notes,
+      'next'  => next_calls
+    }.merge(problem)
+  end
+
   # request_id is short, url-safe and unguessable enough to quote in a bug report.
   def self.request_id
     SecureRandom.hex(8)

@@ -23,12 +23,16 @@ ENV['PREVIEW_SKIP_SELFTEST'] = '1'
 require File.expand_path('../app', __dir__)
 
 class AppHelpersTest < Minitest::Test
-  # Called from a route in app.rb; keep in step with it.
+  # Called from a route in app.rb; keep in step with it.  The rendering helpers left this
+  # list with the renderer: staging, cleaning and running gen-pdf now live in lib/renderer.rb
+  # and are tested there (test/test_renderer.rb), which is the point of the extraction -- one
+  # path, tested once.
   ROUTE_HELPERS = %w[
-    cleanup create_workdir create_outdir stage_gitrepo staged staged_path
-    remember_staged gen_pdf preview submit_to_zenodo staged_or_empty base_url
+    cleanup staged staged_path remember_staged preview submit_to_zenodo
+    staged_or_empty base_url renderer record_render_result
     review_call review_for review_by_token
     review_request_mail review_decision_mail fetch_deposited_pdf
+    api_send api_ok api_meta api_problem api_body api_git api_date
   ].freeze
 
   def test_every_route_helper_exists

@@ -54,11 +54,18 @@ html[lang="en"]
             | View GitHub Profile
       section
         .error-box
-          h2 Error Occurred
-          p
-            | We're sorry, but there was an error generating your PDF document:
+          h2 This paper could not be rendered
+          - if @error_hint && !@error_hint.empty?
+            p
+              = @error_hint
           .error-message
             | #{@error_msg}
+          - if @error_detail && !@error_detail.empty?
+            p
+              small
+                | The renderer said:
+            pre.error-message style="font-size: 0.8em; max-height: 18em; overflow: auto;"
+              = @error_detail
           p
             a.back-link[href="/"] ← Back to Generator
         div
