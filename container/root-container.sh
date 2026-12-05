@@ -124,6 +124,10 @@ PREVIEW_ROOT=$PREVIEW_SOURCE
 export PREVIEW_ROOT
 # The service runs as this uid inside the container, and the same uid owns the
 # bind-mounted data on the host -- that is the whole point: one person on both sides.
+# What /api/version reports: the commit and the date this image was built from.
+PREVIEW_GIT=${PREVIEW_GIT:-$(git -C "$PREVIEW_SOURCE" rev-parse --short HEAD 2>/dev/null || echo unknown)}
+PREVIEW_DATE=${PREVIEW_DATE:-$(date +%Y%m%d)}
+export PREVIEW_GIT PREVIEW_DATE
 BHXIV_UID=${BHXIV_UID:-$(id -u)}
 BHXIV_GID=${BHXIV_GID:-$(id -g)}
 export BHXIV_UID BHXIV_GID

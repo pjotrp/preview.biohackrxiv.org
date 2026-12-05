@@ -9,8 +9,11 @@ require 'logger'
 require 'json'
 require 'net/http'
 require 'open3'
+require 'tmpdir'
 require 'time'    ;# Time#iso8601
+require 'shellwords'
 require 'uri'
+require 'lib/api'    ;# the JSON API's envelope, version record and URL reading
 
 $logger = Logger.new(STDOUT)
 $logger.level = Logger::DEBUG
@@ -443,6 +446,131 @@ class BHXIV < Sinatra::Base
 
   error do
     'Server error: ' + env['sinatra.error'].message
+  end
+
+  # ---------------------------------------------------------------------------
+  # The JSON API, for programs: an assistant drafting a paper, or a script.
+  # ---------------------------------------------------------------------------
+  # Every route under /api answers in the envelope lib/api.rb documents, carries an
+  # x-request-id header and reports the server time it spent.  The HTML pages are a
+  # person's interface and are unaffected by any of this.
+  before '/api/*' do
+    content_type :json
+    @api_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    @api_request_id = PreviewAPI.request_id
+    headers 'x-request-id' => @api_request_id
+  end
+
+  helpers do
+    # api_send is the only way an API route answers: it builds the envelope, times it and
+    # writes it out.
+    def api_send(status, body)
+      took = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - @api_started) * 1000).round
+      body = body.merge('request_id' => @api_request_id, 'took_ms' => took) unless body.key?('meta')
+      halt status, JSON.generate(body)
+    end
+
+    def api_ok(data, notes: [], next_calls: [], state: 'complete')
+      api_send 200, PreviewAPI.envelope(data, meta: api_meta,
+                                        notes: notes, next_calls: next_calls, state: state)
+    end
+
+    def api_meta
+      {took_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - @api_started) * 1000).round,
+       request_id: @api_request_id}
+    end
+
+    def api_problem(status, code, extra = {})
+      api_send status, PreviewAPI.problem(code, extra)
+    end
+
+    # api_body accepts JSON and form encoding, because a caller that is a person with curl
+    # and a caller that is a program should both be able to try this.
+    def api_body
+      raw = request.body.read
+      request.body.rewind
+      return {} if raw.to_s.strip.empty?
+      if request.media_type == 'application/json'
+        begin
+          parsed = JSON.parse(raw)
+          return parsed.is_a?(Hash) ? parsed : {}
+        rescue JSON::ParserError
+          api_problem 400, 'invalid_json'
+        end
+      end
+      params
+    end
+
+    def api_git
+      ENV['PREVIEW_GIT'] || 'unknown'
+    end
+
+    def api_date
+      ENV['PREVIEW_DATE'] || 'unknown'
+    end
+  end
+
+  # What this is, and which build of it.  Needs no token, no database and no network, so a
+  # client can ask "are you there, and which you are?" first.
+  get '/api/version' do
+    api_ok(PreviewAPI.version(git: api_git, date: api_date),
+           notes: ['This service renders a BioHackrXiv paper from a repository, and can '                    'deposit it. Rendering over the API is described by /api/gen-pdf.'],
+           next_calls: [{method: 'POST', href: '/api/gen-pdf',
+                         description: 'render the paper in a repository'}])
+  end
+
+  # Does this repository look like something we could render?  Today this reads the
+  # repository and reports what it finds; rendering itself is the next step, and `notes`
+  # says so rather than pretending the job is done.
+  post '/api/gen-pdf' do
+    body = api_body
+    reading = PreviewAPI.read_repository(body['repository'] || body[:repository])
+    api_problem 400, reading[:error] if reading[:error]
+
+    url = reading[:url]
+    heads, stderr, status = Open3.capture3('git', 'ls-remote', '--heads', url)
+    unless status.success?
+      api_problem 422, 'unreachable_repository',
+                  repository: url, detail: stderr.to_s.strip.lines.first.to_s.strip
+    end
+    branches = heads.lines.map { |line| line.split("	").last.to_s.strip.sub(%r{\Arefs/heads/}, '') }
+
+    # The default branch, not the first one alphabetically: a repository carrying a stale
+    # branch would otherwise be read from the wrong place, and the answer would name a
+    # branch the caller never mentioned.
+    symref = `git ls-remote --symref #{Shellwords.escape(url)} HEAD 2>/dev/null`
+    default_branch = symref[/^ref: refs\/heads\/(\S+)\s+HEAD/, 1] || branches.first
+
+    # The paper is a directory holding paper.md.  `git ls-tree` reads a local repository
+    # only, so the answer needs the tree itself: a shallow clone without blobs is a second
+    # of network and the same thing the renderer will do, and it is what turns "this
+    # repository exists" into "this repository is a paper".
+    paper_md = []
+    Dir.mktmpdir('bhxiv-api') do |dir|
+      tree = File.join(dir, 'tree')
+      cloned, clone_err, clone_status = Open3.capture3(
+        'git', 'clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--quiet',
+        '--branch', default_branch, url, tree)
+      unless clone_status.success?
+        api_problem 422, 'unreachable_repository',
+                    repository: url, detail: clone_err.to_s.strip.lines.first.to_s.strip
+      end
+      listing, _err, listing_status = Open3.capture3('git', '-C', tree, 'ls-tree', '-r',
+                                                     '--name-only', 'HEAD')
+      if listing_status.success?
+        paper_md = listing.to_s.lines.map(&:strip).select { |path| path.end_with?('paper.md') }
+      end
+    end
+    api_problem 422, 'no_paper', repository: url, default_branch: default_branch if paper_md.empty?
+
+    api_ok({'repository' => url, 'owner' => reading[:owner],
+            'repository_name' => reading[:repository],
+            'default_branch' => default_branch, 'branches' => branches,
+            'paper_md' => paper_md.first},
+           notes: ['The repository is public and holds a paper.md, so it can be rendered.',
+                   'Rendering over the API (the PDF and the diagnostics that say how to fix '                    'a paper) is not implemented yet: use the web form at / for now.'],
+           next_calls: [{method: 'GET', href: '/api/version',
+                         description: 'which build answered this'}])
   end
 
   get '/' do

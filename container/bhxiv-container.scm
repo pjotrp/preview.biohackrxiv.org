@@ -83,6 +83,13 @@
 ;; host's root (uid mapping), which is how a ledger record was written as 65534 on
 ;; bosa and as root on ischia while the repository was `wrk`'s.  root-container.sh
 ;; exports the host user's uid; 1000 is the default it uses.
+;; /api/version tells a client which build answered it, so the build has to say so: the
+;; commit and the date are stamped into the start-up script, not read at run time, because
+;; what a client needs to know is which image is running -- not what a checkout happens to
+;; contain now.
+(define %git (or (getenv "PREVIEW_GIT") "unknown"))
+(define %date (or (getenv "PREVIEW_DATE") "unknown"))
+
 (define %bhxiv-uid (string->number (or (getenv "BHXIV_UID") "1000")))
 (define %bhxiv-gid (string->number (or (getenv "BHXIV_GID") (number->string %bhxiv-uid))))
 
@@ -158,6 +165,7 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
                            ;; HOME for the same reason: the service runs as an
                            ;; unprivileged uid and git, gems and friends look there.
                            "export HOME=${HOME:-/var/lib/preview} "
+                           "PREVIEW_GIT=" #$%git " PREVIEW_DATE=" #$%date " "
                            "export PREVIEW_WORKDIR=${PREVIEW_WORKDIR:-/var/lib/preview/work} "
                            "PREVIEW_HOST=${PREVIEW_HOST:-0.0.0.0} "
                            "XDG_STATE_HOME=${XDG_STATE_HOME:-/var/lib/preview/state}; "
