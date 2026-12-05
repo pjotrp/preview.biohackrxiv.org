@@ -15,7 +15,17 @@ script
   | function working(button) {
   |   if (!button) return true;
   |   button.classList.add('btn-busy');
-  |   if (button.tagName === 'INPUT') { button.value = button.value + ' …'; }
+  |   /* A button may say what it is doing: data-busy-value on an <input type=submit>
+  |      (whose value is its label) or data-busy-text on a <button> (whose text is).
+  |      "Generate PDF" becomes "Generating PDF…", which tells the submitter that the
+  |      wait is work and not a dead page -- the request can take a minute. */
+  |   var busyValue = button.getAttribute('data-busy-value');
+  |   var busyText = button.getAttribute('data-busy-text');
+  |   if (button.tagName === 'INPUT') {
+  |     button.value = busyValue || (button.value + ' …');
+  |   } else if (busyText) {
+  |     button.textContent = busyText;
+  |   }
   |   /* Disabled a moment later, not now: some browsers cancel the submission if the
   |      button that triggered it is disabled inside the submit handler. */
   |   setTimeout(function () { button.disabled = true; }, 50);
