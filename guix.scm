@@ -63,12 +63,16 @@
 ;;; Ruby.
 ;;; ---------------------------------------------------------------------------
 
-;; The gem packages in (gnu packages ruby-xyz) are built for one Ruby ABI --
-;; puma and nio4r install their native extensions under
-;; lib/ruby/vendor_ruby/extensions/x86_64-linux/3.3.0 -- and putting two Ruby
-;; versions in one profile is a profile collision.  So the whole file uses the
-;; Ruby those gems were built against rather than the newest one in Guix.
-(define %ruby ruby-3.3)
+;; The gem packages in (gnu packages ruby-xyz) are built for one Ruby ABI: puma and
+;; nio4r install their native extensions under
+;; lib/ruby/vendor_ruby/extensions/x86_64-linux/<abi>/, and a Ruby with a different
+;; ABI ignores them -- "Ignoring puma-7.2.0 because its extensions are not built.
+;; Try: gem pristine puma", and then `cannot load such file -- puma'.  That is what
+;; pinning ruby-3.3 did: on Guix from December 2026 the gems are built against Ruby
+;; 3.4, so the pin pointed the app at a Ruby its gems did not belong to.  Take the
+;; Ruby the gems were built against -- the default one they depend on -- so the two
+;; cannot drift apart: whatever Guix's default Ruby becomes, the gems follow it.
+(define %ruby ruby)
 
 ;;; ---------------------------------------------------------------------------
 ;;; The TeX packages resources/biohackrxiv/latex.template loads.
@@ -231,14 +235,24 @@ filters.")
 ;; A local-file for the same reason as nothing else here: the repository is not
 ;; published yet, so there is no commit to fetch.  When it is, replace this with
 ;; a git-fetch of the same shape as bhxiv-gen-pdf's above.
+;; Where this file lives.  `(current-filename)' is not dependable: Guile 3.0.10 on ischia
+;; answers #f for a file loaded through the module system, and `(dirname #f)' aborts the
+;; whole evaluation.  The deploy script knows the checkout it is building, so it passes
+;; PREVIEW_ROOT; `guix build -f guix.scm' from a shell still resolves through
+;; current-filename, and "." is the last resort for a caller standing in the repository.
+(define %root
+  (or (getenv "PREVIEW_ROOT")
+      (and (current-filename) (dirname (current-filename)))
+      "."))
+
 (define %xiv-publish-source
-  (local-file (in-vicinity (dirname (dirname (current-filename))) "xiv-publish")
+  (local-file (in-vicinity (dirname %root) "xiv-publish")
               "xiv-publish-checkout"
               #:recursive? #t
               #:select? (lambda (file stat)
                           (let ((rel (string-drop file (string-length
                                                         (in-vicinity
-                                                         (dirname (dirname (current-filename)))
+                                                         (dirname %root)
                                                          "xiv-publish")))))
                             (not (or (string-prefix? "/.git/" rel)
                                      (string=? "/.git" rel)
