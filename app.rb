@@ -423,7 +423,12 @@ class BHXIV < Sinatra::Base
       stage_gitrepo(id, git_url)
       pdf_path = gen_pdf(id, git_url)
     rescue CommandError => e
-      status 502
+      # 422, not 502: this is the submission's fault (a repository without
+      # biohackathon_name, a LaTeX error in its paper.md), and a 5xx answer is
+      # replaced by Cloudflare's own error page -- so the one piece of text that
+      # tells the submitter what to fix never reaches them.  A 4xx body is passed
+      # through untouched, and it is still a refusal rather than a success.
+      status 422
       @error_msg = e.message
       halt slim(:error)
     end
@@ -433,6 +438,8 @@ class BHXIV < Sinatra::Base
       # itself: publishing is a decision, and it belongs on the preview.
       redirect "/papers/#{File.basename(File.dirname(pdf_path))}"
     else
+      # The renderer answered without a PDF and without an error: that is ours, not
+      # the submitter's, so it stays a 5xx.
       status 500
     end
   end
