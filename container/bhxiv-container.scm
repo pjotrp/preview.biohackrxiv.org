@@ -135,6 +135,8 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
    shepherd-root-service-type
    (list (shepherd-service
           (provision '(preview-web))
+          ;; warming runs beside the rest: it makes the *self-test* quick rather than
+          ;; delaying it, so the service still refuses work only until it is proven good.
           (requirement '(networking bhxiv-data-owner))
           (documentation "The BioHackrXiv preview web service on :9292.")
           (start #~(make-forkexec-constructor
@@ -230,6 +232,28 @@ output is in /var/log/preview-web.log.
           ;; runs before the services and its failures are quiet, and this has to be
           ;; true *and seen to be true*.  `herd status' shows it, a failure is a failed
           ;; start with shepherd's own message, and preview-web waits for it.
+          ;; The first render after a start pays for reading TeX Live out of the store:
+          ;; measured 42 s against 3 s once the page cache is warm.  Those reads are the
+          ;; whole cost -- nothing is compiled at boot, the store is already built -- so
+          ;; reading the tree once, in the background of a boot nobody is waiting on, is
+          ;; the cheapest warm-up there is.  ischia has 251 GiB of RAM idle.
+          (simple-service 'bhxiv-warm-texlive shepherd-root-service-type
+                          (list (shepherd-service
+                                 (provision '(bhxiv-warm-texlive))
+                                 (requirement '(file-systems))
+                                 (one-shot? #t)
+                                 (documentation "Read the TeX Live tree so the first render is warm.")
+                                 (start #~(lambda ()
+                                            (let ((status (system*
+                                                           #$(file-append bash-minimal "/bin/bash")
+                                                           "-c"
+                                                           (string-append
+                                                            "shopt -s nullglob; "
+                                                            "for dir in /gnu/store/*texlive-bin*/share; do "
+                                                            "  #$(file-append findutils "/bin/find")"
+                                                            " \"$dir\" -type f -exec cat {} + >/dev/null 2>&1; "
+                                                            "done; exit 0"))))
+                                              (and (integer? status) (zero? status))))))))
           (simple-service 'bhxiv-data-owner shepherd-root-service-type
                           (list (shepherd-service
                                  (provision '(bhxiv-data-owner))
