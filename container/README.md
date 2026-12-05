@@ -4,7 +4,9 @@
 bhxiv-container.scm   the operating-system
 container-ssh.scm     sshd on :2224 with the pinned keys, and the banner
 shepherd.scm          PID 1 for a container started by the run-guix-container daemon
-packages.scm          the application packages, loaded from ../guix.scm
+packages.scm          the application packages as a module; bhxiv-container.scm loads
+                      ../guix.scm directly, because a module cannot re-export what a
+                      `load' defined after its export list on every Guile
 root-container.sh     build it, with a GC root named bhxiv-container
 ```
 
