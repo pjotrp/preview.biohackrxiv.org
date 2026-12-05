@@ -7,10 +7,21 @@
 / the decision.  So the label is changed with textContent for a button -- or left to the
 / ::after rule below -- and only an <input type=submit>, whose value is its label, is
 / rewritten.
+/
+/ The ring is a span inserted beside the button rather than a ::before on it: an <input
+/ type=submit> is a replaced element and renders no pseudo-element at all, and the buttons
+/ that matter most (Generate PDF, Submit to Zenodo) are inputs.
 style
   | .btn-busy { background-color: #8a6d00 !important; cursor: progress; }
   | button.btn-busy::after { content: " …"; }
   | .btn-busy[disabled] { opacity: 0.85; }
+  | .bhxiv-spinner { display: inline-block; width: 1em; height: 1em; margin-left: 0.6em;
+  |   border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  |   animation: bhxiv-spin 0.8s linear infinite; vertical-align: -0.15em; opacity: 0.85; }
+  | @keyframes bhxiv-spin { to { transform: rotate(360deg); } }
+  | /* A spinning ring is exactly what some people ask not to be shown; slow it to a
+  |    turn every three seconds rather than removing it, so the wait still looks alive. */
+  | @media (prefers-reduced-motion: reduce) { .bhxiv-spinner { animation-duration: 3s; } }
 script
   | function working(button) {
   |   if (!button) return true;
@@ -25,6 +36,16 @@ script
   |     button.value = busyValue || (button.value + ' …');
   |   } else if (busyText) {
   |     button.textContent = busyText;
+  |   }
+  |   /* One ring per submission, beside the button that started it.  Guarded so that a
+  |      double submit does not stack them. */
+  |   var parent = button.parentNode;
+  |   if (parent && !parent.querySelector('.bhxiv-spinner')) {
+  |     var ring = document.createElement('span');
+  |     ring.className = 'bhxiv-spinner';
+  |     ring.setAttribute('role', 'status');
+  |     ring.setAttribute('aria-label', 'working');
+  |     parent.insertBefore(ring, button.nextSibling);
   |   }
   |   /* Disabled a moment later, not now: some browsers cancel the submission if the
   |      button that triggered it is disabled inside the submit handler. */
