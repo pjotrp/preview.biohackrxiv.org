@@ -166,6 +166,76 @@
          ("example" "share/bhxiv-gen-pdf/example"))
       #:phases
       #~(modify-phases %standard-phases
+          ;; pdfTeX sets up only a handful of Unicode characters, so a paper that
+          ;; writes "units ≥ 100" -- or ≤, ±, ×, µ, °, → -- is refused with
+          ;;
+          ;;   ! LaTeX Error: Unicode character ≥ (U+2265) not set up for use with LaTeX.
+          ;;
+          ;; which says nothing about the paper and everything about the engine.  The
+          ;; template already branches on the engine and uses inputenc under pdfTeX, so
+          ;; mapping these onto the LaTeX commands is local, needs no extra package, and
+          ;; leaves xelatex/lualatex (which cope natively) untouched.  The list is the
+          ;; mathematics and punctuation that turns up in submitted papers, not a claim
+          ;; to cover Unicode.
+          (add-after 'unpack 'declare-unicode-characters
+            (lambda _
+              (substitute* "resources/biohackrxiv/latex.template"
+                (("inputenc}")
+                 (string-append
+                  "inputenc}\n"
+                  "\\DeclareUnicodeCharacter{2264}{\\ensuremath{\\leq}}\n"
+                  "\\DeclareUnicodeCharacter{2265}{\\ensuremath{\\geq}}\n"
+                  "\\DeclareUnicodeCharacter{2260}{\\ensuremath{\\neq}}\n"
+                  "\\DeclareUnicodeCharacter{2248}{\\ensuremath{\\approx}}\n"
+                  "\\DeclareUnicodeCharacter{221E}{\\ensuremath{\\infty}}\n"
+                  "\\DeclareUnicodeCharacter{00B1}{\\ensuremath{\\pm}}\n"
+                  "\\DeclareUnicodeCharacter{00D7}{\\ensuremath{\\times}}\n"
+                  "\\DeclareUnicodeCharacter{00F7}{\\ensuremath{\\div}}\n"
+                  "\\DeclareUnicodeCharacter{00B5}{\\ensuremath{\\mu}}\n"
+                  "\\DeclareUnicodeCharacter{00B0}{\\ensuremath{^{\\circ}}}\n"
+                  "\\DeclareUnicodeCharacter{2032}{\\ensuremath{^{\\prime}}}\n"
+                  "\\DeclareUnicodeCharacter{2192}{\\ensuremath{\\rightarrow}}\n"
+                  "\\DeclareUnicodeCharacter{2190}{\\ensuremath{\\leftarrow}}\n"
+                  "\\DeclareUnicodeCharacter{2194}{\\ensuremath{\\leftrightarrow}}\n"
+                  "\\DeclareUnicodeCharacter{2212}{\\ensuremath{-}}\n"
+                  ;; Greek: a biology paper is full of it, and the micro sign
+                  ;; (U+00B5) is a different character from the Greek mu (U+03BC) --
+                  ;; the first submission here failed twice, once on each.
+                  "\\DeclareUnicodeCharacter{03B1}{\\ensuremath{\\alpha}}\n"
+                  "\\DeclareUnicodeCharacter{03B2}{\\ensuremath{\\beta}}\n"
+                  "\\DeclareUnicodeCharacter{03B3}{\\ensuremath{\\gamma}}\n"
+                  "\\DeclareUnicodeCharacter{03B4}{\\ensuremath{\\delta}}\n"
+                  "\\DeclareUnicodeCharacter{03B5}{\\ensuremath{\\varepsilon}}\n"
+                  "\\DeclareUnicodeCharacter{03B6}{\\ensuremath{\\zeta}}\n"
+                  "\\DeclareUnicodeCharacter{03B7}{\\ensuremath{\\eta}}\n"
+                  "\\DeclareUnicodeCharacter{03B8}{\\ensuremath{\\theta}}\n"
+                  "\\DeclareUnicodeCharacter{03B9}{\\ensuremath{\\iota}}\n"
+                  "\\DeclareUnicodeCharacter{03BA}{\\ensuremath{\\kappa}}\n"
+                  "\\DeclareUnicodeCharacter{03BB}{\\ensuremath{\\lambda}}\n"
+                  "\\DeclareUnicodeCharacter{03BC}{\\ensuremath{\\mu}}\n"
+                  "\\DeclareUnicodeCharacter{03BD}{\\ensuremath{\\nu}}\n"
+                  "\\DeclareUnicodeCharacter{03BE}{\\ensuremath{\\xi}}\n"
+                  "\\DeclareUnicodeCharacter{03C0}{\\ensuremath{\\pi}}\n"
+                  "\\DeclareUnicodeCharacter{03C1}{\\ensuremath{\\rho}}\n"
+                  "\\DeclareUnicodeCharacter{03C3}{\\ensuremath{\\sigma}}\n"
+                  "\\DeclareUnicodeCharacter{03C2}{\\ensuremath{\\varsigma}}\n"
+                  "\\DeclareUnicodeCharacter{03C4}{\\ensuremath{\\tau}}\n"
+                  "\\DeclareUnicodeCharacter{03C5}{\\ensuremath{\\upsilon}}\n"
+                  "\\DeclareUnicodeCharacter{03C6}{\\ensuremath{\\varphi}}\n"
+                  "\\DeclareUnicodeCharacter{03C7}{\\ensuremath{\\chi}}\n"
+                  "\\DeclareUnicodeCharacter{03C8}{\\ensuremath{\\psi}}\n"
+                  "\\DeclareUnicodeCharacter{03C9}{\\ensuremath{\\omega}}\n"
+                  "\\DeclareUnicodeCharacter{0393}{\\ensuremath{\\Gamma}}\n"
+                  "\\DeclareUnicodeCharacter{0394}{\\ensuremath{\\Delta}}\n"
+                  "\\DeclareUnicodeCharacter{0398}{\\ensuremath{\\Theta}}\n"
+                  "\\DeclareUnicodeCharacter{039B}{\\ensuremath{\\Lambda}}\n"
+                  "\\DeclareUnicodeCharacter{039E}{\\ensuremath{\\Xi}}\n"
+                  "\\DeclareUnicodeCharacter{03A0}{\\ensuremath{\\Pi}}\n"
+                  "\\DeclareUnicodeCharacter{03A3}{\\ensuremath{\\Sigma}}\n"
+                  "\\DeclareUnicodeCharacter{03A5}{\\ensuremath{\\Upsilon}}\n"
+                  "\\DeclareUnicodeCharacter{03A6}{\\ensuremath{\\Phi}}\n"
+                  "\\DeclareUnicodeCharacter{03A8}{\\ensuremath{\\Psi}}\n"
+                    "\\DeclareUnicodeCharacter{03A9}{\\ensuremath{\\Omega}}\n")))))
           (add-after 'install 'wrap
             (lambda* (#:key inputs outputs #:allow-other-keys)
               (let ((out (assoc-ref outputs "out")))
