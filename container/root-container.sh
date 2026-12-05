@@ -118,6 +118,15 @@ fi
 # shellcheck disable=SC2086
 PREVIEW_SOURCE=$(cd "$HERE/.." && pwd)
 export PREVIEW_SOURCE
+# The same checkout, named for the .scm files: (current-filename) is #f for a file Guile
+# loaded through the module system, so the repository root is passed rather than guessed.
+PREVIEW_ROOT=$PREVIEW_SOURCE
+export PREVIEW_ROOT
+# The service runs as this uid inside the container, and the same uid owns the
+# bind-mounted data on the host -- that is the whole point: one person on both sides.
+BHXIV_UID=${BHXIV_UID:-$(id -u)}
+BHXIV_GID=${BHXIV_GID:-$(id -g)}
+export BHXIV_UID BHXIV_GID
 drv=$(guix system container -d --network -L "$HERE/.." $(flags) \
           "$HERE/$NAME.scm" | tail -1)
 case $drv in

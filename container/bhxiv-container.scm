@@ -29,14 +29,28 @@
 ;;; service still runs -- it just cannot send mail or push, which is the honest
 ;;; behaviour for a container started only to look at.
 
+;; The application's own definitions (../guix.scm) are a *script*, not a module: loading
+;; it here puts preview-biohackrxiv-org, xiv-publish and bhxiv-gen-pdf in this file's
+;; module, which is all the container needs.  Going through a module that `load's it
+;; (container/packages.scm) depends on late bindings surviving the module's export
+;; table, which Guile 3.0.10 on ischia does not do -- the container definition then
+;; fails with "preview-biohackrxiv-org: unbound variable".
+;; The repository root is on the load path already (the container modules below need it),
+;; so ask the load path for guix.scm: `current-filename' is #f for a compiled module and
+;; `command-line' is guix's own, neither of which names this file.
+(let ((root (or (getenv "PREVIEW_ROOT")
+                (and (current-filename) (dirname (dirname (current-filename))))
+                "..")))
+  (load (string-append root "/guix.scm")))
+
 (use-modules (container container-ssh)
-             (container packages)
              (container shepherd)
              (guix gexp)
              (guix monads)              ;run-with-store, for the profile below
              (guix profiles)
              (guix store)               ;with-store, for the profile below
              (gnu)
+             (gnu services)              ;etc-service-type
              (gnu services shepherd)
              (gnu services sysctl)
              (gnu packages admin)
@@ -62,6 +76,15 @@
 ;; says :9292 while the service listens on :9393 is worse than no banner.  Rebuilding
 ;; is cheap and cached; lying is not.
 (define %port (or (getenv "PREVIEW_PORT") "9292"))
+
+;; The uid the service runs as *inside* the container, which is also the uid its
+;; files carry on the host: the bind mount is shared, so the two numbers have to be
+;; the same person.  They are not, unless we say so -- the container's root is not the
+;; host's root (uid mapping), which is how a ledger record was written as 65534 on
+;; bosa and as root on ischia while the repository was `wrk`'s.  root-container.sh
+;; exports the host user's uid; 1000 is the default it uses.
+(define %bhxiv-uid (string->number (or (getenv "BHXIV_UID") "1000")))
+(define %bhxiv-gid (string->number (or (getenv "BHXIV_GID") (number->string %bhxiv-uid))))
 
 (define %banner
   (string-append "bhxiv-container -- BioHackrXiv preview service (web :" %port ", ssh :2224)
@@ -112,7 +135,7 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
    shepherd-root-service-type
    (list (shepherd-service
           (provision '(preview-web))
-          (requirement '(networking))
+          (requirement '(networking bhxiv-data-owner))
           (documentation "The BioHackrXiv preview web service on :9292.")
           (start #~(make-forkexec-constructor
                     (list #$(file-append bash-minimal "/bin/bash") "-c"
@@ -130,11 +153,16 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
                            "export SSL_CERT_DIR=" #$%app-profile "/etc/ssl/certs; "
                            "export SSL_CERT_FILE=" #$%app-profile "/etc/ssl/certs/ca-certificates.crt; "
                            ". " #$%app-profile "/etc/profile; "
+                           ;; HOME for the same reason: the service runs as an
+                           ;; unprivileged uid and git, gems and friends look there.
+                           "export HOME=${HOME:-/var/lib/preview} "
                            "export PREVIEW_WORKDIR=${PREVIEW_WORKDIR:-/var/lib/preview/work} "
                            "PREVIEW_HOST=${PREVIEW_HOST:-0.0.0.0} "
                            "XDG_STATE_HOME=${XDG_STATE_HOME:-/var/lib/preview/state}; "
                            "mkdir -p \"$PREVIEW_WORKDIR\" \"$XDG_STATE_HOME\"; "
                            "exec " #$(profile-bin "preview-web")))
+                    #:user "bhxiv"
+                    #:group "bhxiv"
                     #:log-file "/var/log/preview-web.log"))
           (stop #~(make-kill-destructor))
           (respawn? #t)))))
@@ -173,9 +201,63 @@ output is in /var/log/preview-web.log.
   ;; itself runs from its profile, not from here.
   (packages (list bash-minimal coreutils-minimal grep procps))
 
+  ;; An ordinary account whose uid is the host user's, so a file written here is the
+  ;; host user's file there.  This is the genenetwork pattern (see cgit.scm and
+  ;; genecup.scm): the service runs as a named user, and the data directory is given
+  ;; to that user at activation.
+  (groups (append (list (user-group (name "bhxiv") (id %bhxiv-gid)))
+                  %base-groups))
+  (users (append %base-user-accounts
+                 (list (user-account
+                        (name "bhxiv")
+                        (uid %bhxiv-uid)
+                        (group "bhxiv")
+                        (home-directory "/var/lib/preview")
+                        (shell #~(string-append #$bash-minimal "/bin/bash"))
+                        (comment "BioHackrXiv preview service")))))
+
   (services
    (append
-    (list %preview-service)
+    (list %preview-service
+          ;; /var/lib/preview is a bind mount of the host's directory, so its owner is
+          ;; a fact about the host that has to be made true here as well: a mount that
+          ;; arrives owned by another uid is a service that cannot write to its own
+          ;; database.  Recursive, because it is not only the directories: the runner
+          ;; starts with `chmod_R u+w' over its work directory, and it cannot chmod a
+          ;; file that arrived owned by root -- that is exactly how the first attempt
+          ;; at this failed with "Operation not permitted ... /var/lib/preview/work/public".
+          ;; A one-shot shepherd job rather than an activation snippet: activation
+          ;; runs before the services and its failures are quiet, and this has to be
+          ;; true *and seen to be true*.  `herd status' shows it, a failure is a failed
+          ;; start with shepherd's own message, and preview-web waits for it.
+          (simple-service 'bhxiv-data-owner shepherd-root-service-type
+                          (list (shepherd-service
+                                 (provision '(bhxiv-data-owner))
+                                 (requirement '(file-systems))
+                                 (one-shot? #t)
+                                 (documentation "Give the bind-mounted data to the service's uid.")
+                                 (start #~(lambda ()
+                                            (let ((status (system*
+                                                           #$(file-append
+                                                              coreutils-minimal "/bin/chown")
+                                                           "-R"
+                                                           #$(string-append
+                                                              (number->string %bhxiv-uid)
+                                                              ":"
+                                                              (number->string %bhxiv-gid))
+                                                           "/var/lib/preview")))
+                                              (and (integer? status) (zero? status))))))))
+          ;; The ledger is a bind mount owned by the host's user, and inside this
+          ;; container we are a different uid, so git calls it "dubious ownership" and
+          ;; refuses to commit -- which is how a withdrawal was written to disk and never
+          ;; pushed.  xiv-publish now passes `-c safe.directory' on every git call it
+          ;; makes; this says the same for anyone who logs in and runs git by hand.
+          (simple-service 'bhxiv-gitconfig etc-service-type
+                          (list `("gitconfig"
+                                  ,(plain-file "gitconfig"
+                                               (string-append
+                                                "[safe]\n"
+                                                "\tdirectory = /var/lib/preview/ledger\n"))))))
     ;; sshd on 2224 with the pinned keys, and the banner in the two places sshd and
     ;; a login shell read it.
     (container-ssh-service #:port-number 2224 #:banner %banner)
