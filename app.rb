@@ -327,6 +327,26 @@ class BHXIV < Sinatra::Base
       $logger.debug("cleanup of #{id} failed: #{e.message}")
     end
 
+    # Copy and paste from Word or from a PDF brings characters that carry no meaning
+    # and cannot be typeset: LRM/RLM, the bidi overrides, zero-width spaces, the word
+    # joiner, a BOM.  pdflatex refuses the whole paper for one of them --
+    # "Unicode character ‎ (U+200E) not set up for use with LaTeX" from a line the
+    # author cannot see anything wrong with -- so they are removed before pandoc
+    # ever sees them.  Visible symbols are a different matter and are mapped in the
+    # LaTeX template (see guix.scm): those the author meant to write.
+    INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/.freeze
+
+    def strip_invisible_characters(path)
+      text = File.read(path, encoding: 'UTF-8')
+      cleaned = text.gsub(INVISIBLE, '')
+      return if cleaned == text
+      File.write(path, cleaned)
+      $logger.debug("removed #{text.length - cleaned.length} invisible character(s) from #{path}")
+    rescue ArgumentError => e
+      # Not UTF-8: say so rather than render mojibake.
+      raise CommandError, "paper.md is not valid UTF-8: #{e.message}"
+    end
+
     def gen_pdf(id, git_url = nil)
       # Find paper.md
       glob = "/tmp/#{id}/**/paper.md"
@@ -336,6 +356,7 @@ class BHXIV < Sinatra::Base
         raise CommandError, "Can not find a paper.md in directory structure!"
       end
       paper_dir = File.dirname(files.first)
+      strip_invisible_characters(files.first)
       # Prepare output dir
       outdir = create_outdir(id)
       pdf_path = "#{outdir}/paper.pdf"
