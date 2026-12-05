@@ -9,6 +9,7 @@ require 'logger'
 require 'json'
 require 'net/http'
 require 'open3'
+require 'time'    ;# Time#iso8601
 require 'uri'
 
 $logger = Logger.new(STDOUT)
@@ -327,6 +328,41 @@ class BHXIV < Sinatra::Base
       $logger.debug("cleanup of #{id} failed: #{e.message}")
     end
 
+    # A render is recorded twice over: in xiv-publish's store (which survives this
+    # container) and in the visitor's own cookie, which is all the front page is allowed
+    # to know about anybody else.
+    def record_render(repository, started_at, started, outcome, paper_id: nil,
+                      pdf_bytes: nil, error: nil)
+      seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
+      cookie = { value: repository, path: '/', max_age: 60 * 60 * 24 * 30, same_site: :lax }
+      response.set_cookie('last_repo', cookie)
+      if outcome == 'ok'
+        response.set_cookie('last_render',
+                            value: seconds.to_s, path: '/',
+                            max_age: 60 * 60 * 24 * 30, same_site: :lax)
+      else
+        response.delete_cookie('last_render', path: '/')
+      end
+      # The rendered PDF, to have a size next to the duration: gen_pdf returns the URL
+      # it will be served at, not a path, so the file is looked up where it was written.
+      if paper_id
+        served = File.join(settings.public_folder, 'papers', paper_id, 'paper.pdf')
+        pdf_bytes = File.size(served) if File.exist?(served)
+      end
+      command = ['xiv-publish', 'render', '--record',
+                 '--repository', repository, '--seconds', seconds.to_s,
+                 '--outcome', outcome, '--started-at', started_at.utc.iso8601]
+      command += ['--paper-id', paper_id] if paper_id
+      command += ['--pdf-bytes', pdf_bytes.to_s] if pdf_bytes
+      command += ['--error', error] if error
+      _stdout, stderr, status = Open3.capture3(*command)
+      $logger.debug("render recorded: #{seconds}s #{outcome}") if status.success?
+      # A recording that fails must never fail a preview: the PDF is the point.
+      $logger.debug("xiv-publish render failed: #{stderr}") unless status.success?
+    rescue StandardError => e
+      $logger.debug("could not record the render: #{e.class}: #{e.message}")
+    end
+
     # Copy and paste from Word or from a PDF brings characters that carry no meaning
     # and cannot be typeset: LRM/RLM, the bidi overrides, zero-width spaces, the word
     # joiner, a BOM.  pdflatex refuses the whole paper for one of them --
@@ -423,6 +459,12 @@ class BHXIV < Sinatra::Base
     @count_events = 0
     @count_papers = 0
     @count_authors = 0
+    # The last repository this browser submitted, so coming back to the front page does
+    # not lose what was just typed.  A cookie and not the database: whose repository
+    # someone previews is theirs, and a shared "last repo" would show one submitter's
+    # work to the next visitor.
+    @last_repo = request.cookies['last_repo'].to_s
+    @last_render = request.cookies['last_render'].to_s
     slim :index
   end
 
@@ -440,10 +482,16 @@ class BHXIV < Sinatra::Base
     end
 
     id = SecureRandom.uuid
+    started_at = Time.now.utc
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     begin
       stage_gitrepo(id, git_url)
       pdf_path = gen_pdf(id, git_url)
+      record_render(git_url, started_at, started, 'ok',
+                    paper_id: File.basename(File.dirname(pdf_path.to_s)))
     rescue CommandError => e
+      record_render(git_url, started_at, started, 'failed',
+                    error: e.message.to_s.lines.first.to_s.strip)
       # 422, not 502: this is the submission's fault (a repository without
       # biohackathon_name, a LaTeX error in its paper.md), and a 5xx answer is
       # replaced by Cloudflare's own error page -- so the one piece of text that

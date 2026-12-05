@@ -96,12 +96,16 @@ html[lang="en"]
             .option-box
               h4 Your paper's repository
               .form-group style="margin: 0;"
-                input#repository[name="repository" type="text" placeholder="https://github.com/yourusername/your-paper-repo" required="required"]
+                input#repository[name="repository" type="text" value=@last_repo placeholder="https://github.com/yourusername/your-paper-repo" required="required"]
                 button.btn-example[type="button" onclick="fillExample()"] Try Example
                 small style="color: #666; display: block; margin-top: 0.5em;"
                   | The repository must be public and contain one paper.md, plus its
                   |  paper.bib and images. Only the repository URL is accepted: a paper
                   |  is deposited from a repository so the record can name it.
+            - if @last_render && !@last_render.empty?
+              small style="color: #666; display: block; text-align: center; margin-top: 1em;"
+                | The last preview from this browser took #{@last_render} s. A preview
+                |  takes a few seconds once the service is warm.
             .form-group style="text-align: center; margin-top: 2em;"
               input.btn-convert[type="submit" name="commit" value="Generate PDF" data-busy-value="Generating PDF…"]
             .footer-links
