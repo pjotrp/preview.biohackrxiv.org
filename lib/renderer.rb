@@ -115,7 +115,7 @@ module Preview
                    on_staged: nil, record: nil, clone_timeout: 180, render_timeout: 300,
                    resolver: nil, slots: nil, render_wait: nil,
                    max_repository_bytes: nil, max_pdf_bytes: nil, max_pages: nil,
-                   min_free_bytes: nil, cache_dir: nil)
+                   min_free_bytes: nil, cache_dir: nil, budget: nil)
       @tmpdir = tmpdir
       @command = command
       @logger = logger
@@ -134,6 +134,9 @@ module Preview
       @max_pages = max_pages || MAX_PAGES
       @min_free_bytes = min_free_bytes || MIN_FREE_BYTES
       @cache_dir = cache_dir || CACHE_DIR
+      # The global budget: however many addresses ask, no more than this many renders an hour.
+      # Injected by the service so that one process's limit is the service's, not a class's.
+      @budget = budget
     end
 
     def call(repository)
@@ -179,6 +182,14 @@ module Preview
       if key && await_inflight(key) &&
          (cached = cached_render(repository, head_commit(repository) || commit, id))
         return finish(cached, started_at, started)
+      end
+
+      # The budget comes before the slot: a refusal that never waits is kinder than one that
+      # queues and then refuses.  Cache hits above have already returned, so a free preview
+      # never touches this.
+      if @budget && !@budget.allow?('all')
+        log("render budget exhausted; refusing #{repository}")
+        return refusal(repository, 'render_budget')
       end
 
       unless @slots.try_wait(@render_wait)

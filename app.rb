@@ -347,6 +347,7 @@ class BHXIV < Sinatra::Base
       Preview::Renderer.new(
         command: 'gen-pdf',
         logger: $logger,
+        budget: global_budget,
         on_staged: ->(id, paper_dir, pdf_path, repository) {
           remember_staged(id, paper_dir, pdf_path, repository)
         },
@@ -446,8 +447,8 @@ class BHXIV < Sinatra::Base
     @request_monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     begin
       File.open(ACCESS_LOG, 'a') do |log|
-        log.puts format('%s %-4s %-46s started range=%s',
-                        @request_started.iso8601(3), request.request_method,
+        log.puts format('%s %-15s %-4s %-46s started range=%s',
+                        @request_started.iso8601(3), client_address, request.request_method,
                         request.path_info, request.env['HTTP_RANGE'] || '-')
       end
     rescue StandardError
@@ -458,12 +459,56 @@ class BHXIV < Sinatra::Base
     begin
       took = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - @request_monotonic) * 1000).round
       File.open(ACCESS_LOG, 'a') do |log|
-        log.puts format('%s %-4s %-46s %s %dms%s',
-                        Time.now.utc.iso8601(3), request.request_method, request.path_info,
-                        response.status, took,
+        log.puts format('%s %-15s %-4s %-46s %s %dms%s',
+                        Time.now.utc.iso8601(3), client_address, request.request_method,
+                        request.path_info, response.status, took,
                         request.env['HTTP_RANGE'] ? ' range=' + request.env['HTTP_RANGE'].to_s : '')
       end
     rescue StandardError
+    end
+  end
+
+  helpers do
+    # Behind nginx every request arrives from 127.0.0.1, and this service shares the host's
+    # network namespace, so the caller's address is only in the header nginx sets.  The
+    # first X-Forwarded-For hop is used, and a request with neither is a local caller.
+    def client_address
+      forwarded = request.env['HTTP_X_FORWARDED_FOR'].to_s.split(',').first.to_s.strip
+      return forwarded unless forwarded.empty?
+      real = request.env['HTTP_X_REAL_IP'].to_s.strip
+      real.empty? ? request.ip : real
+    end
+
+    # A sliding window of what an address, or the service as a whole, has been allowed to do.
+    # In memory and per process: this is a brake, not an accountancy, and the thing it protects
+    # is one process's CPU.
+    WINDOW = Struct.new(:limit, :seconds, :events) do
+      def allow?(key, now = Time.now.to_f)
+        events[key] = (events[key] || []).select { |at| now - at < seconds }
+        return false if events[key].length >= limit
+        events[key] << now
+        true
+      end
+    end
+
+    # Which refusals are worth retrying: the ones where waiting changes the answer.
+    def retryable?(code)
+      %w[render_busy render_budget render_timeout disk_full].include?(code.to_s)
+    end
+
+    # The global render budget: the only limit that survives a thousand addresses.  A cached
+    # preview does not touch it, because a cache hit costs nothing and a conference audience
+    # asking for the same paper is exactly what the cache is for.
+    def global_budget
+      @@global_budget ||= WINDOW.new((ENV['PREVIEW_RENDER_BUDGET'] || '120').to_i,
+                                     (ENV['PREVIEW_RENDER_BUDGET_SECONDS'] || '3600').to_i, {})
+    end
+
+    # Deposits are the scarce resource on the *human* side: every one mails the board.  An
+    # address may submit a few papers an hour; beyond that something is wrong with it.
+    def deposit_budget
+      @@deposit_budget ||= WINDOW.new((ENV['PREVIEW_DEPOSIT_BUDGET'] || '3').to_i,
+                                      (ENV['PREVIEW_DEPOSIT_BUDGET_SECONDS'] || '3600').to_i, {})
     end
   end
 
@@ -559,11 +604,13 @@ class BHXIV < Sinatra::Base
     else
       # A refusal is the answer, not a failure of the service: 422 with the code, the sentence
       # and the hint, and the renderer's own output as `detail` for whoever can read it.
-      api_send 422, PreviewAPI.problem_body(result.as_problem, meta: api_meta,
-                                            state: 'partial',
-                                            notes: [result.message.to_s],
-                                            next_calls: [{method: 'POST', href: '/api/gen-pdf',
-                                                          description: 'render again after fixing the paper'}])
+      headers 'Retry-After' => '600' if retryable?(result.code)
+      api_send(retryable?(result.code) ? 429 : 422,
+               PreviewAPI.problem_body(result.as_problem, meta: api_meta,
+                                       state: 'partial',
+                                       notes: [result.message.to_s],
+                                       next_calls: [{method: 'POST', href: '/api/gen-pdf',
+                                                     description: 'render again after fixing the paper'}]))
     end
   end
 
@@ -613,7 +660,16 @@ class BHXIV < Sinatra::Base
       # a character LaTeX cannot typeset), and a 5xx answer is replaced by Cloudflare's own
       # error page -- so the one piece of text that tells the submitter what to fix never
       # reaches them.  The words are the API's words, from the same dictionary.
-      status 422
+      # A refusal that will pass is a 429 with Retry-After; one that will not is a 422.
+      # The page says which in words, from the same dictionary the API uses.
+      if retryable?(result.code)
+        headers 'Retry-After' => '600'
+        status 429
+        # A busy service is not a bad paper: the heading says which.
+        @error_heading = 'The service cannot take this right now'
+      else
+        status 422
+      end
       @error_msg = result.message.to_s
       @error_hint = result.hint.to_s
       @error_detail = result.detail.to_s
@@ -660,6 +716,17 @@ class BHXIV < Sinatra::Base
   post '/publish/:id' do
     @id = params[:id]
     preview(@id)
+
+    # Every deposit mails the editorial board, and that mailbox -- not our CPU -- is the
+    # scarce thing on this path.  An address may submit a few papers an hour.
+    unless deposit_budget.allow?(client_address)
+      headers 'Retry-After' => '1800'
+      status 429
+      @error_msg = Preview::Problems.fetch('deposit_budget')['message']
+      @error_hint = Preview::Problems.fetch('deposit_budget')['hint']
+      halt slim(:error)
+    end
+
     token = params[:token].to_s.strip
     if token.empty?
       @error = 'A Zenodo personal access token is needed to deposit this paper.'

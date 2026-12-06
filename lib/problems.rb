@@ -71,6 +71,18 @@ module Preview
                      'or two at a time on purpose, so that a busy day is a queue rather than ' \
                      'an outage.'
       },
+      'render_budget' => {
+        'message' => 'The service has rendered as many papers as it will this hour.',
+        'hint'    => 'This is a ceiling that exists so the service survives a flood: it is not ' \
+                     'about one caller. Existing previews and deposits keep working; try again ' \
+                     'later.'
+      },
+      'deposit_budget' => {
+        'message' => 'This address has submitted as many papers as it may this hour.',
+        'hint'    => 'Each submission mails the editorial board, so a limit is a kindness to ' \
+                     'them. If you are submitting several papers, write to the board and they ' \
+                     'will raise it.'
+      },
       'repository_too_large' => {
         'message' => 'The repository is too large to preview.',
         'hint'    => 'Only the sources are needed: paper.md, paper.bib and the figures. ' \

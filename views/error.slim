@@ -54,7 +54,7 @@ html[lang="en"]
             | View GitHub Profile
       section
         .error-box
-          h2 This paper could not be rendered
+          h2 = @error_heading || 'This paper could not be rendered'
           - if @error_hint && !@error_hint.empty?
             p
               = @error_hint

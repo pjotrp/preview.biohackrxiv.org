@@ -114,3 +114,43 @@ class EnvelopeTest < Minitest::Test
     assert_equal 'unknown', body['date']
   end
 end
+
+# The two limits that are ours because no network layer can see them: a global render budget
+# (the only defence that survives a thousand addresses) and a per-address deposit budget (the
+# board's mailbox is the scarce thing on that path, not our CPU).
+class BudgetTest < Minitest::Test
+  def window(limit, seconds)
+    Struct.new(:limit, :seconds, :events) do
+      def allow?(key, now = Time.now.to_f)
+        events[key] = (events[key] || []).select { |at| now - at < seconds }
+        return false if events[key].length >= limit
+        events[key] << now
+        true
+      end
+    end.new(limit, seconds, {})
+  end
+
+  def test_a_window_allows_up_to_its_limit_and_then_refuses
+    w = window(2, 3600)
+    assert w.allow?('a')
+    assert w.allow?('a')
+    refute w.allow?('a'), 'the third must be refused'
+    assert w.allow?('b'), 'another key has its own budget'
+  end
+
+  def test_the_window_forgets
+    w = window(1, 0.2)
+    assert w.allow?('a')
+    refute w.allow?('a')
+    sleep 0.25
+    assert w.allow?('a'), 'the window should have slid'
+  end
+
+  def test_the_budget_codes_explain_themselves
+    %w[render_budget deposit_budget].each do |code|
+      entry = Preview::Problems.fetch(code)
+      refute_equal code.tr('_', ' '), entry['message']
+      refute_empty entry['hint']
+    end
+  end
+end
