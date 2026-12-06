@@ -58,8 +58,12 @@ class RendererTest < Minitest::Test
     path
   end
 
+  # local repositories go through the resolver: a test of the render sequence should not need
+  # GitHub, and the URL policy has a test of its own (AttackTest).
+  LOCAL = ->(url) { {url: url} }
+
   def render(repo, command:, &hook)
-    Preview::Renderer.new(tmpdir: @dir, command: command, on_staged: hook)
+    Preview::Renderer.new(tmpdir: @dir, command: command, on_staged: hook, resolver: LOCAL)
                      .call(repo)
   end
 
@@ -104,6 +108,68 @@ class ClassificationTest < RendererTest
     assert_includes result.message, 'could not be produced'
     assert_includes result.detail, 'segfault'
     refute_empty result.hint
+  end
+end
+
+class AttackTest < RendererTest
+  # The web form used to hand whatever was typed to `git clone`, which accepts file:// and
+  # http://127.0.0.1 and the metadata address of the machine it runs on.  The renderer now
+  # reads the URL the same way the API does, so both interfaces have one gate.
+  def test_a_url_that_is_not_a_github_repository_is_refused_without_cloning
+    ['file:///etc', 'http://127.0.0.1:9292/', 'https://169.254.169.254/latest/meta-data',
+     'ssh://git@github.com/o/r', 'https://gitlab.com/o/r'].each do |url|
+      result = Preview::Renderer.new(tmpdir: @dir,
+                                     command: fake_renderer('never', 'should not run', success: true))
+                                .call(url)
+      refute result.ok, url
+      assert_equal 'not_github', result.code, url
+      refute_includes result.detail.to_s, 'should not run', url
+    end
+  end
+
+  # The renderer parses text written by strangers; the service holds the SMTP password and
+  # the ledger token.  Open3 hands a child the whole environment unless told otherwise.
+  def test_the_renderer_cannot_see_the_service_secrets
+    repo = repository
+    secrets = File.join(@dir, 'env-seen')
+    command = File.join(@dir, 'gen-pdf-env')
+    File.write(command, "#!/bin/sh\nenv > #{secrets}\necho pdf > \"$2\"\nexit 0\n")
+    File.chmod(0o755, command)
+    begin
+      ENV['SMTP_PASSWORD'] = 'a-real-password'
+      ENV['GH_TOKEN'] = 'a-real-token'
+      result = render(repo, command: command)
+      assert result.ok, result.code
+      seen = File.read(secrets)
+      refute_includes seen, 'SMTP_PASSWORD'
+      refute_includes seen, 'GH_TOKEN'
+      assert_includes seen, 'PATH='            # but it does get what it needs
+      # and the toolchain that makes it a renderer rather than a filter: this is what an
+      # allow-list broke, silently, on the first attempt
+      assert(seen.include?('GEM_PATH=') || seen.include?('GUIX_TEXMF='),
+             'the renderer lost the environment its own tools need')
+      assert_includes seen, 'openin_any=p'     # and TeX's limits are stated, not inherited
+      assert_includes seen, 'shell_escape=f'
+    ensure
+      ENV.delete('SMTP_PASSWORD')
+      ENV.delete('GH_TOKEN')
+    end
+  end
+
+  # A render that never ends holds a Puma thread for ever, and sixteen end the service.
+  def test_a_render_that_never_ends_is_killed
+    repo = repository
+    slow = File.join(@dir, 'gen-pdf-slow')
+    File.write(slow, "#!/bin/sh\nsleep 30\n")
+    File.chmod(0o755, slow)
+    started = Time.now
+    result = Preview::Renderer.new(tmpdir: @dir, command: slow, render_timeout: 2,
+                                   resolver: LOCAL).call(repo)
+    elapsed = Time.now - started
+    refute result.ok
+    assert_equal 'render_timeout', result.code
+    assert_includes result.detail, 'stopped after 2s'
+    assert_operator elapsed, :<, 15, 'the timeout should not wait for the whole sleep'
   end
 end
 

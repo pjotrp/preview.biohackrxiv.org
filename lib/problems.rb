@@ -63,6 +63,10 @@ module Preview
                      'pandoc and the BioHackrXiv template support, or ask the board to add ' \
                      'the package.'
       },
+      'render_timeout' => {
+        'message' => 'The paper took too long to render and was stopped.',
+        'hint'    => 'A render is stopped after a few minutes. A paper that needs longer is '                      'usually looping in TeX (a \\loop, a runaway \\foreach) or including a '                      'figure that is enormous. Render it locally to see where it stops.'
+      },
       'render_failed' => {
         'message' => 'The PDF could not be produced.',
         'hint'    => 'The renderer failed without a diagnosis this service recognises. The ' \
@@ -90,6 +94,7 @@ module Preview
       ['latex_unicode',    /Unicode character .{1,4} \((U\+[0-9A-Fa-f]{4,6})\) not set up for use with LaTeX/],
       ['latex_undefined',  /Undefined control sequence/],
       ['missing_metadata', /(biohackathon_[a-z_]+ field is missing|MarkdownError)/],
+      ['render_timeout',   /\[stopped after \d+s\]/],
       ['render_failed',    /(! LaTeX Error|Error producing PDF|Failed to generate)/]
     ].freeze
 
