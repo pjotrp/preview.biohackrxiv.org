@@ -173,11 +173,98 @@ class AttackTest < RendererTest
   end
 end
 
+class CacheTest < RendererTest
+  def counting_renderer(name = 'counted')
+    counter = File.join(@dir, 'render-count')   # empty: every line is one invocation
+    path = File.join(@dir, "gen-pdf-#{name}")
+    File.write(path, "#!/bin/sh\necho x >> #{counter}\necho pdf > \"$2\"\nexit 0\n")
+    File.chmod(0o755, path)
+    [path, counter]
+  end
+
+  def calls(counter)
+    File.readlines(counter).size
+  end
+
+  # A render is a function of the repository *and the commit*.  Rendering again is the most
+  # common way to be expensive -- a spammer with one repository, an author checking a fix.
+  def test_the_same_sources_are_rendered_once
+    repo = repository
+    command, counter = counting_renderer
+    cache = File.join(@dir, 'cache')
+    first = Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                                  cache_dir: cache).call(repo)
+    second = Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                                   cache_dir: cache).call(repo)
+    assert first.ok, first.code
+    assert second.ok, second.code
+    assert_nil first.cached
+    assert_equal true, second.cached
+    assert_equal 1, calls(counter), 'the renderer should have run once'
+    assert_equal File.size(first.pdf_path), File.size(second.pdf_path)
+    assert_operator second.seconds, :<, 1.0
+  end
+
+  def test_a_new_commit_is_a_new_render
+    repo = repository
+    command, counter = counting_renderer
+    cache = File.join(@dir, 'cache')
+    Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                          cache_dir: cache).call(repo)
+    File.write(File.join(repo, 'paper', 'paper.md'), "---\ntitle: changed\n---\n\nBody.\n")
+    run!('git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.org',
+         'commit', '-qam', 'change')
+    second = Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                                   cache_dir: cache).call(repo)
+    assert_nil second.cached
+    assert_equal 2, calls(counter)
+  end
+
+  # The app's staging callback writes <tmpdir>/<id>/staged.json, and a cache hit never made
+  # that directory: this is the bug that made every cache hit look like a miss on the live
+  # service while the unit test (which only collected arguments) passed.
+  def test_a_cache_hit_stages_into_a_directory_that_did_not_exist
+    repo = repository
+    command, _counter = counting_renderer
+    cache = File.join(@dir, 'cache')
+    stage = lambda do |id, paper_dir, pdf, url|
+      FileUtils.mkdir_p(File.join(@dir, id))
+      File.write(File.join(@dir, id, 'staged.json'), JSON.generate('id' => id, 'pdf' => pdf))
+    end
+    Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL, cache_dir: cache,
+                          on_staged: stage).call(repo)
+    second = Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                                   cache_dir: cache, on_staged: stage).call(repo)
+    assert_equal true, second.cached, 'a cache hit must survive the staging callback'
+    assert File.exist?(File.join(@dir, second.id, 'staged.json'))
+  end
+
+  def test_a_cached_render_is_still_staged
+    repo = repository
+    command, _counter = counting_renderer
+    cache = File.join(@dir, 'cache')
+    Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                          cache_dir: cache).call(repo)
+    staged = []
+    second = Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL,
+                                   cache_dir: cache,
+                                   on_staged: ->(*args) { staged << args }).call(repo)
+    assert_equal true, second.cached
+    refute_empty staged, 'a cache hit must still remember the preview'
+    assert_equal second.id, staged.first[0]
+  end
+end
+
 class CostTest < RendererTest
   # One or two renders at a time.  A render is CPU, and a busy day must be a queue rather than
   # an outage: the caller that finds the slots taken is told to come back, not left hanging.
-  def test_a_second_render_waits_rather_than_starting
-    repo = repository
+  # One or two renders at a time.  A render is CPU, and a busy day must be a queue rather
+  # than an outage: a caller with *different* sources that finds the slots taken is told to
+  # come back rather than left hanging.  (The same sources wait for each other instead --
+  # see SingleFlightTest.)
+  def test_a_render_of_different_sources_is_refused_when_the_slots_are_taken
+    first_repo = repository(name: 'first')
+    second_repo = repository(name: 'second')
     slow = File.join(@dir, 'gen-pdf-slowish')
     File.write(slow, "#!/bin/sh\nsleep 2\necho pdf > \"$2\"\nexit 0\n")
     File.chmod(0o755, slow)
@@ -185,14 +272,14 @@ class CostTest < RendererTest
 
     first = Thread.new do
       Preview::Renderer.new(tmpdir: @dir, command: slow, resolver: LOCAL, slots: slots,
-                            render_wait: 10).call(repo)
+                            cache_dir: File.join(@dir, 'cache'), render_wait: 10)
+                       .call(first_repo)
     end
     sleep 0.3   # let it take the slot
     second = Preview::Renderer.new(tmpdir: @dir, command: slow, resolver: LOCAL, slots: slots,
-                                   render_wait: 0.2).call(repo)
-    first_result = first.value
-
-    assert first_result.ok, first_result.code
+                                   cache_dir: File.join(@dir, 'cache'), render_wait: 0.2)
+                            .call(second_repo)
+    assert first.value.ok, 'the first render should have succeeded'
     refute second.ok
     assert_equal 'render_busy', second.code
     assert_includes second.hint, 'seconds'
@@ -230,6 +317,32 @@ class CostTest < RendererTest
     refute result.ok
     assert_equal 'disk_full', result.code
     refute_includes result.detail.to_s, 'should not run'
+  end
+end
+
+# A burst of the same repository is the shape of a spam run, and the shape of ten authors
+# pressing the button at once after a conference talk.  Either way it should cost one render.
+class SingleFlightTest < RendererTest
+  def test_simultaneous_requests_for_the_same_sources_render_once
+    repo = repository
+    counter = File.join(@dir, 'render-count')
+    command = File.join(@dir, 'gen-pdf-slow-counting')
+    File.write(command, "#!/bin/sh\necho x >> #{counter}\nsleep 1\necho pdf > \"$2\"\nexit 0\n")
+    File.chmod(0o755, command)
+    cache = File.join(@dir, 'cache')
+
+    results = 4.times.map do
+      Thread.new do
+        Preview::Renderer.new(tmpdir: @dir, command: command, resolver: LOCAL, cache_dir: cache,
+                              render_wait: 20).call(repo)
+      end
+    end.map(&:value)
+
+    assert(results.all?(&:ok), results.map(&:code).inspect)
+    assert_equal 1, File.readlines(counter).size,
+                 'four simultaneous requests should have rendered once'
+    assert_equal 1, results.count { |r| !r.cached }, 'one of them did the work'
+    assert_operator results.count(&:cached), :>=, 2, 'the others took the result'
   end
 end
 

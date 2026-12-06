@@ -17,7 +17,9 @@
 # Result is what both interfaces render: the HTML page shows `message` and `hint`, the JSON
 # answers with `code`, `message`, `hint` and `detail`.  One failure, two presentations, the
 # same words.
+require 'digest'
 require 'fileutils'
+require 'json'
 require 'open3'
 require 'securerandom'
 require 'shellwords'
@@ -29,8 +31,8 @@ require_relative 'problems'
 
 module Preview
   Result = Struct.new(:ok, :id, :repository, :paper_md, :paper_dir, :pdf_path, :seconds,
-                      :started_at, :code, :message, :hint, :detail, :bytes,
-                      keyword_init: true) do
+                      :started_at, :commit, :cached, :code, :message, :hint, :detail,
+                      :bytes, keyword_init: true) do
     def failure?
       !ok
     end
@@ -103,11 +105,17 @@ module Preview
     MAX_PAGES            = (ENV['PREVIEW_MAX_PAGES']      || '500').to_i
     MIN_FREE_BYTES       = (ENV['PREVIEW_MIN_FREE_BYTES'] || (2 * 1024 * 1024 * 1024).to_s).to_i
 
+    # A render is a function of the repository *and the commit*: the same sources give the
+    # same bytes.  So the answer is kept, and a spammer who submits one repository a thousand
+    # times pays for one render -- while an author re-previewing unchanged sources gets it
+    # immediately.  The cache lives in the data directory, which survives containers.
+    CACHE_DIR = ENV['PREVIEW_CACHE_DIR'] || '/var/lib/preview/cache'
+
     def initialize(tmpdir: '/tmp', command: 'gen-pdf', logger: nil,
                    on_staged: nil, record: nil, clone_timeout: 180, render_timeout: 300,
                    resolver: nil, slots: nil, render_wait: nil,
                    max_repository_bytes: nil, max_pdf_bytes: nil, max_pages: nil,
-                   min_free_bytes: nil)
+                   min_free_bytes: nil, cache_dir: nil)
       @tmpdir = tmpdir
       @command = command
       @logger = logger
@@ -125,6 +133,7 @@ module Preview
       @max_pdf_bytes = max_pdf_bytes || MAX_PDF_BYTES
       @max_pages = max_pages || MAX_PAGES
       @min_free_bytes = min_free_bytes || MIN_FREE_BYTES
+      @cache_dir = cache_dir || CACHE_DIR
     end
 
     def call(repository)
@@ -150,30 +159,47 @@ module Preview
         return result
       end
 
+      started_at = Time.now.utc
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      id = SecureRandom.uuid
+
+      # Which sources are these?  One round trip, no clone: the answer is a commit.
+      commit = head_commit(repository)
+      key = cache_key(repository, commit)
+      log("#{repository}@{commit.to_s[0, 7]}")
+
+      # Already rendered: no clone, no slot, no queue.
+      if (cached = cached_render(repository, commit, id))
+        return finish(cached, started_at, started)
+      end
+
+      # Somebody else is rendering exactly these sources right now.  Waiting for them is
+      # cheaper than rendering again, and a burst is precisely when the cache cannot help:
+      # nothing is cached yet.
+      if key && await_inflight(key) &&
+         (cached = cached_render(repository, head_commit(repository) || commit, id))
+        return finish(cached, started_at, started)
+      end
+
       unless @slots.try_wait(@render_wait)
         log("no slot for #{repository} after #{@render_wait}s")
         # Not recorded as a render: it is a refusal to start one.
         return refusal(repository, 'render_busy')
       end
 
-      id = SecureRandom.uuid
-      started_at = Time.now.utc
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       begin
-        result = render(id, repository)
+        claim_inflight(key) if key
+        result = render(id, repository, commit: commit)
       ensure
+        release_inflight(key) if key
         @slots.signal
       end
-      result.started_at = started_at
-      result.seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
-      log("#{repository} → #{result.ok ? 'rendered' : result.code} in #{result.seconds}s")
-      @record&.call(result)
-      result
+      finish(result, started_at, started)
     end
 
     private
 
-    def render(id, repository)
+    def render(id, repository, commit: nil)
       workdir = File.join(@tmpdir, id)
       FileUtils.mkdir_p(workdir)
       checkout = File.join(workdir, File.basename(repository.to_s.sub(/\.git\z/, '')))
@@ -216,10 +242,11 @@ module Preview
                        "#{pages} pages rendered, and the limit is #{@max_pages}")
       end
 
+      remember(repository, commit, paper_md, pdf_path)
       @on_staged&.call(id, paper_dir, pdf_path, repository)
       # Repository-relative, e.g. "paper/paper.md": that is the thing a caller can act on,
       # while the absolute path names a temporary directory that will not exist tomorrow.
-      Result.new(ok: true, id: id, repository: repository,
+      Result.new(ok: true, id: id, repository: repository, commit: commit,
                  paper_md: paper_md.sub("#{checkout}/", ''), paper_dir: paper_dir,
                  pdf_path: pdf_path, bytes: File.size(pdf_path))
     end
@@ -301,6 +328,130 @@ module Preview
       return if cleaned == text
       File.write(path, cleaned)
       log("removed #{text.length - cleaned.length} invisible character(s) from #{path}")
+    end
+
+    # Single flight: a key being rendered right now is worth waiting for.
+    INFLIGHT = {}
+    INFLIGHT_LOCK = Mutex.new
+    INFLIGHT_COND = ConditionVariable.new
+
+    def await_inflight(key)
+      INFLIGHT_LOCK.synchronize do
+        return false unless INFLIGHT[key]
+        INFLIGHT_COND.wait(INFLIGHT_LOCK, @render_wait) while INFLIGHT[key]
+        true
+      end
+    end
+
+    def claim_inflight(key)
+      INFLIGHT_LOCK.synchronize { INFLIGHT[key] = true }
+    end
+
+    def release_inflight(key)
+      INFLIGHT_LOCK.synchronize do
+        INFLIGHT.delete(key)
+        INFLIGHT_COND.broadcast
+      end
+    end
+
+    # head_commit asks the repository which commit HEAD is: one round trip, no clone.  A
+    # repository that does not answer is a render that will not clone either, and the clone
+    # will say so better.
+    def head_commit(repository)
+      output, ok = run('git', 'ls-remote', repository.to_s, 'HEAD', timeout: @clone_timeout)
+      ok ? output.to_s.split("\t").first.to_s.strip : nil
+    rescue StandardError
+      nil
+    end
+
+    # cache_key is of the sources, not of the caller: the same repository at the same commit
+    # renders to the same bytes, which is why the ledger can name a PDF by its digest.
+    def cache_key(repository, commit)
+      return nil unless commit && !commit.empty?
+      Digest::SHA256.hexdigest("#{repository}@#{commit}")[0, 32]
+    end
+
+    # The cache holds the *sources* as well as the PDF: a deposit runs the paper's directory
+    # through xiv-publish, so a preview that cannot offer its sources is a preview nobody can
+    # deposit -- and "the sources have not changed" is exactly when an author resubmits.
+    def cache_paths(key, sources: nil, pdf: nil)
+      dir = File.join(@cache_dir, key)
+      {dir: dir,
+       sources: sources || File.join(dir, 'sources'),
+       pdf: pdf || File.join(dir, 'paper.pdf'),
+       meta: File.join(dir, 'meta.json')}
+    end
+
+    # cached_render answers a Result for a render we already have, or nil.
+    def cached_render(repository, commit, id)
+      key = cache_key(repository, commit)
+      return nil unless key
+      paths = cache_paths(key)
+      return nil unless File.exist?(paths[:pdf]) && File.exist?(paths[:meta])
+      meta = JSON.parse(File.read(paths[:meta]))
+      paper_dir = File.join(paths[:sources], meta['paper_root'].to_s)
+      return nil unless File.directory?(paper_dir)
+      result = Result.new(ok: true, id: id, repository: repository, commit: commit,
+                          paper_md: meta['paper_md'], paper_dir: paper_dir,
+                          pdf_path: paths[:pdf], bytes: File.size(paths[:pdf]), cached: true)
+      # A cache hit is still a preview: /papers/<id> and the deposit must find it -- and the
+      # staging callback writes into the id's own directory, which a cache hit never created
+      # because nothing was cloned.  (Found the hard way: the ENOENT was swallowed by the
+      # rescue below and every cache hit was reported as a miss.)
+      FileUtils.mkdir_p(File.join(@tmpdir, id))
+      @on_staged&.call(id, paper_dir, paths[:pdf], repository)
+      result
+    rescue StandardError => error
+      log("cache lookup failed: #{error.class}: #{error.message}")
+      nil
+    end
+
+    # remember files the bytes under the key of the sources they came from, atomically: a
+    # half-written cache entry is worse than a miss.
+    def remember(repository, commit, paper_md, pdf_path)
+      key = cache_key(repository, commit)
+      return unless key
+      paths = cache_paths(key)
+      FileUtils.mkdir_p(paths[:dir])
+      # The directory holding paper.md, copied without .git: what a deposit needs is the
+      # sources, and the repository itself is named in the paper's header.
+      paper_dir = File.dirname(paper_md)
+      paper_root = File.basename(paper_dir)
+      staging = "#{paths[:sources]}.tmp.#{Process.pid}"
+      FileUtils.rm_rf(staging)
+      FileUtils.mkdir_p(staging)
+      target = File.join(staging, paper_root)
+      FileUtils.mkdir_p(target)
+      FileUtils.cp_r(Dir.glob(File.join(paper_dir, '*'), File::FNM_DOTMATCH)
+                        .reject { |p| ['.', '..', '.git'].include?(File.basename(p)) },
+                     target)
+      FileUtils.rm_rf(paths[:sources])
+      File.rename(staging, paths[:sources])
+
+      temporary = "#{paths[:pdf]}.tmp.#{Process.pid}"
+      FileUtils.cp(pdf_path, temporary)
+      File.rename(temporary, paths[:pdf])
+      File.write("#{paths[:meta]}.tmp.#{Process.pid}",
+                 JSON.generate('repository' => repository, 'commit' => commit,
+                               'paper_root' => paper_root,
+                               'paper_md' => "#{paper_root}/paper.md",
+                               'rendered_at' => Time.now.utc.iso8601))
+      File.rename("#{paths[:meta]}.tmp.#{Process.pid}", paths[:meta])
+      log("cached #{key} for #{repository}@{commit.to_s[0, 7]}")
+    rescue StandardError => error
+      # A cache that fails is a cache miss, never a failed render.
+      log("could not cache #{repository}: #{error.class}: #{error.message}")
+    end
+
+    # finish stamps a Result with when it started and how long it took, and records it: every
+    # way out of `call` that produced a render goes through here.
+    def finish(result, started_at, started)
+      result.started_at ||= started_at
+      result.seconds ||= (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
+      log("#{result.repository} → #{result.cached ? 'cached' : (result.ok ? 'rendered' : result.code)} " \
+          "in #{result.seconds}s")
+      @record&.call(result)
+      result
     end
 
     # refusal is a Result for something that never became a render: no id, no timing, and the
