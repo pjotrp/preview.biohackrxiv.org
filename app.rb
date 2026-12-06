@@ -433,6 +433,40 @@ class BHXIV < Sinatra::Base
   # Every route under /api answers in the envelope lib/api.rb documents, carries an
   # x-request-id header and reports the server time it spent.  The HTML pages are a
   # person's interface and are unaffected by any of this.
+  # An access log in the data directory, not the container's own /var/log: "which request
+  # started and never finished" is a question about a browser that shows a tab as busy while
+  # no tab process is doing anything, and it is answered outside the container.
+  #
+  # A line at the start and a line at the end, so that a request without its end is visible as
+  # exactly that.  Nothing about a caller is recorded beyond what a server normally logs.
+  ACCESS_LOG = ENV['PREVIEW_ACCESS_LOG'] || '/var/lib/preview/access.log'
+
+  before do
+    @request_started = Time.now.utc
+    @request_monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    begin
+      File.open(ACCESS_LOG, 'a') do |log|
+        log.puts format('%s %-4s %-46s started range=%s',
+                        @request_started.iso8601(3), request.request_method,
+                        request.path_info, request.env['HTTP_RANGE'] || '-')
+      end
+    rescue StandardError
+    end
+  end
+
+  after do
+    begin
+      took = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - @request_monotonic) * 1000).round
+      File.open(ACCESS_LOG, 'a') do |log|
+        log.puts format('%s %-4s %-46s %s %dms%s',
+                        Time.now.utc.iso8601(3), request.request_method, request.path_info,
+                        response.status, took,
+                        request.env['HTTP_RANGE'] ? ' range=' + request.env['HTTP_RANGE'].to_s : '')
+      end
+    rescue StandardError
+    end
+  end
+
   before '/api/*' do
     content_type :json
     @api_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
