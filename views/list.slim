@@ -2,7 +2,7 @@ html[lang="en"]
   head
     title
       | BioHackrXiv list of papers
-    link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
+    link[rel="stylesheet" href="/minimal.css" type="text/css"]
     style
       |  footer { display: none; }
   body
@@ -36,7 +36,7 @@ html[lang="en"]
           h1
             | BioHackrXiv list of papers
           p
-            img[src="https://guide.biohackrxiv.org/assets/logo/BioHackrXiv-logo-transparent-340x140.png" alt="BioHackrXiv logo"]
+            img[src="/BioHackrXiv-logo-transparent-340x140.png" alt="BioHackrXiv logo"]
         div
           - @biohackathons.each_pair do |name, info|
             - if !@papers[name].empty?

@@ -6,6 +6,7 @@ require 'slim'
 require 'securerandom'
 # require 'lib/list'  # Commented out while remote SPARQL server is unavailable
 require 'logger'
+require 'digest'
 require 'json'
 require 'net/http'
 require 'open3'
@@ -599,6 +600,14 @@ class BHXIV < Sinatra::Base
     @id = params[:id]
     pdf = staged_or_empty(@id)['pdf'].to_s
     halt 404, 'No PDF is staged under that id.' if pdf.empty? || !File.exist?(pdf)
+    # A viewer asks for this file many times (byte ranges while scrolling, again after a
+    # reload), and an answer with no validator makes every one a fresh transfer and a fresh
+    # parse.  An ETag lets the browser keep it; Accept-Ranges says the ranges it already gets
+    # are deliberate rather than luck.
+    headers 'Accept-Ranges' => 'bytes',
+            'Cache-Control' => 'private, max-age=3600',
+            'ETag' => format('"%s"', Digest::SHA256.file(pdf).hexdigest[0, 16])
+    last_modified File.mtime(pdf)
     send_file pdf, type: 'application/pdf', disposition: 'inline'
   end
 

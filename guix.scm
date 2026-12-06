@@ -432,8 +432,13 @@ its concept DOI, uploads the PDF and its sources, and publishes.")
          ("lib" "share/preview-biohackrxiv-org/app/lib")
          ("views" "share/preview-biohackrxiv-org/app/views")
          ("config" "share/preview-biohackrxiv-org/app/config")
-         ;; public/papers is generated at run time; only the logo is source.
+         ;; public/papers is generated at run time.  What is source: the logo, and the
+         ;; stylesheet -- served from here so that the front page renders when the network is
+         ;; having a bad day.  A theme fetched from pages-themes.github.io is a dependency on
+         ;; a domain nobody here controls, and a page waiting on it looks like a busy page.
          ("public/BioHackrXiv-logo-transparent-340x140.png"
+          "share/preview-biohackrxiv-org/app/public/")
+         ("public/minimal.css"
           "share/preview-biohackrxiv-org/app/public/")
          ("scripts/preview-web" "bin/preview-web")
          ("README.md" "share/preview-biohackrxiv-org/")

@@ -2,7 +2,7 @@ html[lang="en"]
   head
     title
       | BioHackrXiv preview
-    link[rel="stylesheet" href="https://pages-themes.github.io/minimal/assets/css/style.css" type="text/css"]
+    link[rel="stylesheet" href="/minimal.css" type="text/css"]
     == slim(:_busy)
     style
       | body { margin: 0; }
@@ -21,7 +21,12 @@ html[lang="en"]
       | .notice a { color: #0066cc; }
       | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
       | .bhxiv-logo img { height: 40px; width: auto; }
-      | iframe { display: block; width: 100%; height: calc(100vh - 120px); border: 0; }
+      | /* The frame is the only scrolling thing on the page.  A scrollbar appearing and
+      |    disappearing on the *page* changes the frame's width, which makes the PDF viewer
+      |    recompute its zoom and re-render every visible page -- allocating a canvas each
+      |    time, which is what a browser reports as major garbage collection.  */
+      | body { overflow: hidden; }
+      | iframe { display: block; width: 100%; height: calc(100vh - 84px); border: 0; }
   body
     div.bar
       == slim(:_logo)
@@ -147,4 +152,7 @@ html[lang="en"]
         div.notice
           | The local copy of the preview has been removed; the PDF lives at the record.
     - else
-      iframe src="/papers/#{@id}/paper.pdf"
+      / #zoom=page-width stops the viewer fitting the page to a container whose width it has
+      /  to measure; pagemode=none keeps the thumbnail pane shut (it renders a page per
+      /  thumbnail); disablehistory keeps the viewer out of browser back-navigation.
+      iframe src="/papers/#{@id}/paper.pdf#zoom=page-width&pagemode=none&disablehistory=true" title="the rendered paper"
