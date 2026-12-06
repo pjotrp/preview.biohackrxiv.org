@@ -63,6 +63,30 @@ module Preview
                      'pandoc and the BioHackrXiv template support, or ask the board to add ' \
                      'the package.'
       },
+      # Cost control.  Each of these exists so that one caller cannot spend what belongs to
+      # everybody: the CPU of the machine, the disk of the data partition.
+      'render_busy' => {
+        'message' => 'The service is rendering other papers and cannot start another now.',
+        'hint'    => 'A preview takes seconds; try again in a minute. Papers are rendered one ' \
+                     'or two at a time on purpose, so that a busy day is a queue rather than ' \
+                     'an outage.'
+      },
+      'repository_too_large' => {
+        'message' => 'The repository is too large to preview.',
+        'hint'    => 'Only the sources are needed: paper.md, paper.bib and the figures. ' \
+                     'Large data files belong in Zenodo or another archive and can be named ' \
+                     'in the paper.'
+      },
+      'pdf_too_large' => {
+        'message' => 'The rendered PDF is too large to serve.',
+        'hint'    => 'Usually a figure: a diagram exported as a huge PNG or a photo that ' \
+                     'should be downsampled. A paper is a few megabytes at most.'
+      },
+      'disk_full' => {
+        'message' => 'There is not enough room to render a paper right now.',
+        'hint'    => 'This one is ours, not the submitter\'s: the service is low on disk and ' \
+                     'will render again once space is freed.'
+      },
       'render_timeout' => {
         'message' => 'The paper took too long to render and was stopped.',
         'hint'    => 'A render is stopped after a few minutes. A paper that needs longer is '                      'usually looping in TeX (a \\loop, a runaway \\foreach) or including a '                      'figure that is enormous. Render it locally to see where it stops.'

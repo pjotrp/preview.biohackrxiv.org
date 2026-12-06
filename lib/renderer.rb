@@ -22,6 +22,7 @@ require 'open3'
 require 'securerandom'
 require 'shellwords'
 require 'time'
+require 'timeout'
 
 require_relative 'api'        # the one place a repository URL is read
 require_relative 'problems'
@@ -64,9 +65,49 @@ module Preview
     #   shell_escape = f  never run a program
     TEX_SAFETY = {'openin_any' => 'p', 'openout_any' => 'p', 'shell_escape' => 'f'}.freeze
 
+    # One or two renders at a time, the same for every caller.  A render is CPU and a paper
+    # can be pathological; letting sixteen Puma threads each start one is how a busy day
+    # becomes an outage.  A caller that finds the slots taken waits, and is told to come back
+    # rather than left hanging.
+    # A counting semaphore: Ruby has no Semaphore, and a SizedQueue full of tokens is exactly
+    # one.  popper waits at most `seconds`, and a timeout leaves the queue untouched.
+    class Slots
+      def initialize(count)
+        @tokens = SizedQueue.new(count)
+        count.times { @tokens << true }
+      end
+
+      def try_wait(seconds)
+        Timeout.timeout(seconds) do
+          @tokens.pop
+          true
+        end
+      rescue Timeout::Error
+        false
+      end
+
+      def signal
+        @tokens << true
+      end
+    end
+
+    MAX_RENDERS = (ENV['PREVIEW_MAX_RENDERS'] || '2').to_i.clamp(1, 8)
+    SLOTS = Slots.new(MAX_RENDERS)
+    RENDER_WAIT = (ENV['PREVIEW_RENDER_WAIT'] || '120').to_f
+
+    # What one caller may spend: the repository it clones, the PDF it produces, and the room
+    # left on the partition the renderer writes to.  Defaults are generous for a paper and
+    # small for an accident.
+    MAX_REPOSITORY_BYTES = (ENV['PREVIEW_MAX_REPO_BYTES'] || (200 * 1024 * 1024).to_s).to_i
+    MAX_PDF_BYTES        = (ENV['PREVIEW_MAX_PDF_BYTES']  || (50 * 1024 * 1024).to_s).to_i
+    MAX_PAGES            = (ENV['PREVIEW_MAX_PAGES']      || '500').to_i
+    MIN_FREE_BYTES       = (ENV['PREVIEW_MIN_FREE_BYTES'] || (2 * 1024 * 1024 * 1024).to_s).to_i
+
     def initialize(tmpdir: '/tmp', command: 'gen-pdf', logger: nil,
                    on_staged: nil, record: nil, clone_timeout: 180, render_timeout: 300,
-                   resolver: nil)
+                   resolver: nil, slots: nil, render_wait: nil,
+                   max_repository_bytes: nil, max_pdf_bytes: nil, max_pages: nil,
+                   min_free_bytes: nil)
       @tmpdir = tmpdir
       @command = command
       @logger = logger
@@ -78,6 +119,12 @@ module Preview
       # pass local directories through it, because a test of the render *sequence* should not
       # have to reach GitHub -- and the URL policy has its own test.
       @resolve = resolver || ->(url) { PreviewAPI.read_repository(url) }
+      @slots = slots || SLOTS
+      @render_wait = render_wait || RENDER_WAIT
+      @max_repository_bytes = max_repository_bytes || MAX_REPOSITORY_BYTES
+      @max_pdf_bytes = max_pdf_bytes || MAX_PDF_BYTES
+      @max_pages = max_pages || MAX_PAGES
+      @min_free_bytes = min_free_bytes || MIN_FREE_BYTES
     end
 
     def call(repository)
@@ -95,10 +142,28 @@ module Preview
       end
       repository = reading[:url]
 
+      # The cost controls, before anything is cloned: room on the disk, then a slot.
+      if free_bytes < @min_free_bytes
+        log("refusing #{repository}: #{free_bytes} bytes free")
+        result = refusal(repository, 'disk_full')
+        @record&.call(result)
+        return result
+      end
+
+      unless @slots.try_wait(@render_wait)
+        log("no slot for #{repository} after #{@render_wait}s")
+        # Not recorded as a render: it is a refusal to start one.
+        return refusal(repository, 'render_busy')
+      end
+
       id = SecureRandom.uuid
       started_at = Time.now.utc
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      result = render(id, repository)
+      begin
+        result = render(id, repository)
+      ensure
+        @slots.signal
+      end
       result.started_at = started_at
       result.seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
       log("#{repository} → #{result.ok ? 'rendered' : result.code} in #{result.seconds}s")
@@ -118,6 +183,13 @@ module Preview
                                  timeout: @clone_timeout)
       return failure(id, repository, 'unreachable_repository', clone_output) unless cloned
 
+      # What the clone cost us on disk, before anything else looks at it.
+      if (size = tree_bytes(checkout)) > @max_repository_bytes
+        FileUtils.rm_rf(workdir)
+        return failure(id, repository, 'repository_too_large',
+                       "#{size} bytes cloned, and the limit is #{@max_repository_bytes}")
+      end
+
       paper_md = Dir.glob(File.join(workdir, '**', 'paper.md')).min
       return failure(id, repository, 'no_paper', clone_output) unless paper_md
 
@@ -128,6 +200,20 @@ module Preview
       output, rendered = run(@command, paper_dir, pdf_path, timeout: @render_timeout)
       unless rendered && File.exist?(pdf_path)
         return failure(id, repository, nil, output, paper_md: File.basename(paper_md))
+      end
+
+      # What the render cost us in bytes and pages: a runaway figure is a paper nobody can
+      # download on a phone, and on our side a preview that fills the partition.
+      bytes = File.size(pdf_path)
+      if bytes > @max_pdf_bytes
+        FileUtils.rm_rf(workdir)
+        return failure(id, repository, 'pdf_too_large',
+                       "#{bytes} bytes rendered, and the limit is #{@max_pdf_bytes}")
+      end
+      if (pages = page_count(pdf_path)) && pages > @max_pages
+        FileUtils.rm_rf(workdir)
+        return failure(id, repository, 'pdf_too_large',
+                       "#{pages} pages rendered, and the limit is #{@max_pages}")
       end
 
       @on_staged&.call(id, paper_dir, pdf_path, repository)
@@ -215,6 +301,48 @@ module Preview
       return if cleaned == text
       File.write(path, cleaned)
       log("removed #{text.length - cleaned.length} invisible character(s) from #{path}")
+    end
+
+    # refusal is a Result for something that never became a render: no id, no timing, and the
+    # words from the shared dictionary.
+    def refusal(repository, code)
+      words = Problems.fetch(code)
+      Result.new(ok: false, repository: repository.to_s, code: code,
+                 message: words['message'], hint: words['hint'], started_at: Time.now.utc)
+    end
+
+    # tree_bytes is what the clone is holding, symlinks counted as links rather than followed:
+    # the question is disk, and a symlink to / does not occupy it.
+    def tree_bytes(root)
+      Dir.glob(File.join(root, '**', '*'), File::FNM_DOTMATCH).sum do |path|
+        File.lstat(path).size rescue 0
+      end
+    end
+
+    # page_count asks poppler when it is there, and says nothing when it is not: the byte cap
+    # above is the guarantee, this is the better message.
+    def page_count(pdf)
+      output, ok = run('pdfinfo', pdf, timeout: 30)
+      return nil unless ok
+      output[/^Pages:\s+(\d+)/, 1]&.to_i
+    rescue StandardError
+      nil
+    end
+
+    # free_bytes asks the system once a minute rather than once a render: a `df` per request
+    # is a fork for a number that changes slowly.
+    def free_bytes
+      now = Time.now
+      if @free_bytes_at && (now - @free_bytes_at) < 60
+        return @free_bytes
+      end
+      output, ok = run('df', '-k', '--output=avail', @tmpdir, timeout: 10)
+      @free_bytes_at = now
+      @free_bytes = ok ? output.to_s.lines.last.to_s.strip.to_i * 1024 : Float::INFINITY
+    rescue StandardError
+      # Do not refuse renders over a check that failed: the timeout and the size caps still
+      # bound what a render can do.
+      Float::INFINITY
     end
 
     def log(message)

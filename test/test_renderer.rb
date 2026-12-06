@@ -173,6 +173,66 @@ class AttackTest < RendererTest
   end
 end
 
+class CostTest < RendererTest
+  # One or two renders at a time.  A render is CPU, and a busy day must be a queue rather than
+  # an outage: the caller that finds the slots taken is told to come back, not left hanging.
+  def test_a_second_render_waits_rather_than_starting
+    repo = repository
+    slow = File.join(@dir, 'gen-pdf-slowish')
+    File.write(slow, "#!/bin/sh\nsleep 2\necho pdf > \"$2\"\nexit 0\n")
+    File.chmod(0o755, slow)
+    slots = Preview::Renderer::Slots.new(1)
+
+    first = Thread.new do
+      Preview::Renderer.new(tmpdir: @dir, command: slow, resolver: LOCAL, slots: slots,
+                            render_wait: 10).call(repo)
+    end
+    sleep 0.3   # let it take the slot
+    second = Preview::Renderer.new(tmpdir: @dir, command: slow, resolver: LOCAL, slots: slots,
+                                   render_wait: 0.2).call(repo)
+    first_result = first.value
+
+    assert first_result.ok, first_result.code
+    refute second.ok
+    assert_equal 'render_busy', second.code
+    assert_includes second.hint, 'seconds'
+  end
+
+  def test_a_repository_that_is_too_large_is_refused_after_cloning
+    repo = repository
+    File.write(File.join(repo, 'big.bin'), 'x' * 2_000_000)
+    run!('git', '-C', repo, 'add', '-A')
+    run!('git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.org',
+         'commit', '-qm', 'big')
+    result = Preview::Renderer.new(tmpdir: @dir, command: fake_renderer('unused', 'x', success: true),
+                                   resolver: LOCAL, max_repository_bytes: 500_000).call(repo)
+    refute result.ok
+    assert_equal 'repository_too_large', result.code
+    assert_includes result.detail, 'limit is 500000'
+  end
+
+  def test_a_pdf_that_is_too_large_is_refused
+    repo = repository
+    big = File.join(@dir, 'gen-pdf-big')
+    File.write(big, "#!/bin/sh\nhead -c 300000 /dev/zero > \"$2\"\nexit 0\n")
+    File.chmod(0o755, big)
+    result = Preview::Renderer.new(tmpdir: @dir, command: big, resolver: LOCAL,
+                                   max_pdf_bytes: 100_000).call(repo)
+    refute result.ok
+    assert_equal 'pdf_too_large', result.code
+  end
+
+  def test_a_full_disk_stops_renders_before_anything_is_cloned
+    repo = repository
+    result = Preview::Renderer.new(tmpdir: @dir,
+                                   command: fake_renderer('never', 'should not run', success: true),
+                                   resolver: LOCAL, min_free_bytes: 10**18).call(repo)
+    refute result.ok
+    assert_equal 'disk_full', result.code
+    refute_includes result.detail.to_s, 'should not run'
+  end
+end
+
 class RepositoryTest < RendererTest
   def test_a_repository_without_paper_md_is_refused_before_rendering
     repo = repository(name: 'no-paper', paper: false)
