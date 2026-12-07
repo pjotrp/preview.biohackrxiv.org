@@ -1,0 +1,64 @@
+html[lang="en"]
+  head
+    title
+      | BioHackrXiv preview — confirm your address
+    link[rel="stylesheet" href="/minimal.css" type="text/css"]
+    style
+      | body { margin: 0; }
+      | .bar { display: flex; align-items: center; gap: 1em; padding: 0.8em 1.2em; background: #f8f9fa; border-bottom: 1px solid #ddd; font-family: sans-serif; }
+      | .bar .title { font-weight: bold; }
+      | .bar .spacer { flex: 1; }
+      | .bhxiv-logo { position: absolute; top: 0.9em; left: 1.2em; line-height: 0; z-index: 10; }
+      | .bhxiv-logo img { height: 40px; width: auto; }
+      | .body { max-width: 34em; margin: 4em auto; padding: 0 1.2em; font-family: sans-serif; line-height: 1.6; }
+      | .body h2 { margin-bottom: 0.2em; }
+      | .body p.lead { color: #555; margin-top: 0; }
+      | .btn-confirm { background-color: #1a7f37; color: white; padding: 0.8em 1.6em; font-size: 1.05em; border: none; border-radius: 4px; cursor: pointer; margin-top: 1em; }
+      | .btn-confirm:hover { background-color: #15672c; }
+      | .done { background: #e8f5e8; border-left: 4px solid #4caf50; padding: 0.8em 1em; margin: 1.2em 0; }
+      | .warn { background: #fff8e1; border-left: 4px solid #ffb300; padding: 0.8em 1em; margin: 1.2em 0; }
+  body
+    div.bar
+      == slim(:_logo)
+      span.title
+        | Confirm your address
+      span.spacer
+      a.btn-secondary href="/"
+        | Home
+    div.body
+      - if @state == 'confirmed'
+        h2 Thank you — your address is confirmed
+        div.done
+          | The editorial board has been told. Nothing else changes: your submission is where
+          |  it was.
+        p
+          | You do not need to do this again for future papers from this address.
+      - elsif @state == 'already'
+        h2 This address is already confirmed
+        div.done
+          | Someone already confirmed it — perhaps this link was used twice, or a newer link
+          |  for the same address was. Either way there is nothing more to do.
+      - elsif @state == 'invalid'
+        h2 This link is not valid
+        div.warn
+          | A confirmation link works once and expires. If you want the board to know your
+          |  address works, submit the paper again — the receipt will carry a fresh link.
+      - else
+        h2 Confirm that this address works
+        p.lead
+          | Confirming is optional, and nothing waits for it.
+        p
+          | The paper you submitted has an address on it that we cannot see: only the
+          |  editorial board can, and only to write to you. This page lets you tell them it
+          |  reaches a person.
+        p
+          | We keep your e-mail address only while the submission is being handled. It is
+          |  never shown on a page, never published, and never part of the record.
+        form method="post" action="/certify/#{@token}"
+          button.btn-confirm type="submit"
+            | Yes, this address is mine
+        - if @certified
+          p
+            small
+              | (This address was already confirmed previously; pressing the button again is
+              |  harmless and mails nobody.)

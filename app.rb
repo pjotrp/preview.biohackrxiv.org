@@ -339,6 +339,28 @@ class BHXIV < Sinatra::Base
       $logger.debug("could not record the render: #{e.class}: #{e.message}")
     end
 
+    # what we know about a confirmation token, without claiming it
+    def certify_state(token)
+      result = certify_call('--peek', token)
+      return 'invalid' if result.nil? || !result['peek']['valid']
+      result['peek']['certified'] ? 'already' : 'ask'
+    rescue StandardError
+      'ask'
+    end
+
+    # Every call to xiv-publish that concerns an address goes through here: one place that
+    # knows the tool's output shape, and that a failure is answered rather than raised.
+    def certify_call(*args)
+      stdout, stderr, status = Open3.capture3('xiv-publish', 'certify', *args)
+      unless status.success?
+        $logger.debug("xiv-publish certify #{args.first}: #{stderr}")
+        return nil
+      end
+      JSON.parse(stdout)
+    rescue JSON::ParserError
+      nil
+    end
+
     # The renderer is the one path to a PDF; both interfaces call it and differ only in how
     # they present the Result.  The callbacks are what keeps the interfaces out of it: where a
     # preview is remembered (so /papers/<id> and the deposit can find it) and what is recorded
@@ -675,6 +697,30 @@ class BHXIV < Sinatra::Base
       @error_detail = result.detail.to_s
       halt slim(:error)
     end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Confirming a submitter's address
+  # ---------------------------------------------------------------------------
+  # The link in the receipt opens *this page*, and only the button on it certifies: mail
+  # filters pre-fetch links, and a bare GET would confirm an address nobody read.  Nothing
+  # waits for this -- it is parallel to the submission, and a certified address is never
+  # asked again.
+  get '/certify/:token' do
+    @token = params[:token].to_s
+    @state = certify_state(@token)
+    @certified = @state == 'already'
+    slim :certify
+  end
+
+  post '/certify/:token' do
+    @token = params[:token].to_s
+    result = certify_call('--confirm', @token, '--notify')
+    @state = if result.nil? then 'invalid'
+             elsif result['certification'] && result['certification']['first_time'] then 'confirmed'
+             else 'already'
+             end
+    slim :certify
   end
 
   get '/papers/:id' do
