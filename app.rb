@@ -185,7 +185,7 @@ class BHXIV < Sinatra::Base
     end
 
     def review_decision_mail(token, decision, comment, base_url, replace: false, reviewer: nil)
-      command = ['xiv-publish', 'review-decide', token.to_s, decision.to_s,
+      command = ['xiv-publish', 'review-decide',
                  '--comment', comment.to_s, '--base-url', base_url.to_s]
       command += ['--reviewer', reviewer.to_s] if reviewer && !reviewer.to_s.strip.empty?
       command << '--replace' if replace
@@ -200,6 +200,9 @@ class BHXIV < Sinatra::Base
         command += ['--ledger', ledger]
         command << '--push' unless ENV['LEDGER_PUSH'].to_s == '0'
       end
+      # The token and the decision go last, after `--`: a token may start with a dash, and
+      # `--` ends the options, so every option has to be in front of it.
+      command += ['--', token.to_s, decision.to_s]
       stdout, stderr, status = Open3.capture3(*command)
       $logger.debug(stderr)
       # 3 is "already decided", which is a refusal rather than a failure of the
@@ -215,6 +218,13 @@ class BHXIV < Sinatra::Base
     # Reading is all the service does with the token table; the tool owns every
     # write to it, including the decision.
 
+    # `token_arg` is how a token is handed to xiv-publish: after `--`, because a token can
+    # begin with a dash and then every parser reads it as an option.  Tokens are minted with a
+    # leading letter now, but the ones already in mailboxes are what they are.
+    def token_arg(token)
+      ['--', token.to_s]
+    end
+
     def review_call(*args)
       stdout, stderr, status = Open3.capture3('xiv-publish', *args)
       $logger.debug(stderr)
@@ -228,14 +238,14 @@ class BHXIV < Sinatra::Base
     # The PDF route needs no DOI: the token already names the review, and the bytes
     # come from the record that review points at, never from the request.
     def review_by_token(token)
-      review, code = review_call('review-show', token.to_s)
+      review, code = review_call('review-show', *token_arg(token))
       [code.zero? ? review : nil, code]
     end
 
     # A token and a DOI must agree: the link carries both, and a token pasted
     # against another paper's DOI must not open that paper.
     def review_for(token, doi)
-      review, code = review_call('review-show', token.to_s)
+      review, code = review_call('review-show', *token_arg(token))
       return nil unless code.zero?
       return nil unless review['doi'].to_s == doi.to_s
       review
@@ -870,9 +880,9 @@ class BHXIV < Sinatra::Base
   # and a decision can be changed for seven days, so a misclick or a link-prefetching
   # mail scanner can be undone by accepting afterwards.  Nobody is told anything.
   get '/editor/:hash/spam' do
-    review, code = review_call('review-show', params[:hash].to_s)
+    review, code = review_call('review-show', *token_arg(params[:hash]))
     halt 404, 'No such review.' unless code.zero? && review
-    decided, code = review_call('review-mark-spam', params[:hash].to_s)
+    decided, code = review_call('review-mark-spam', *token_arg(params[:hash]))
     @review = review
     if code.zero?
       @review = decided
