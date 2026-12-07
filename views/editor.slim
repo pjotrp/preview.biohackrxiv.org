@@ -62,6 +62,20 @@ html[lang="en"]
         strong
           | Spam check: no&#32;
         | — the authors are known to the journal and the meeting agrees.
+    / A fact about the submitter's address, right after the spam statement because that is
+    / the judgement it belongs beside: a claimed address is worth weighing, a confirmed one has
+    / reached a person.  No address is printed -- the board already has it from the request mail.
+    - if @review['address_certified']
+      div.notice.ok
+        strong
+          | Submitter address: confirmed&#32;
+        | — its owner followed the link in the receipt, so mail does reach a person.
+    - else
+      div.notice.warn
+        strong
+          | Submitter address: not confirmed&#32;
+        | — a link was sent with the receipt and has not been followed. That is a signal,
+        |  not a fault: plenty of people never click.
     - if (@review['authors_without_orcid'] || []).any?
       div.notice.warn
         strong

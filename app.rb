@@ -715,7 +715,7 @@ class BHXIV < Sinatra::Base
 
   post '/certify/:token' do
     @token = params[:token].to_s
-    result = certify_call('--confirm', @token, '--notify')
+    result = certify_call('--confirm', @token)
     @state = if result.nil? then 'invalid'
              elsif result['certification'] && result['certification']['first_time'] then 'confirmed'
              else 'already'
