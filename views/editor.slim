@@ -155,6 +155,14 @@ html[lang="en"]
         dd
           code = @review['pdf_sha256']
     iframe src="/editor/#{@review['token']}/pdf" title="the deposited PDF"
+    / Who answered last, so a second member of the board can see whose decision they are
+    / about to change -- and so that a name is never guessed twice.
+    - if @review['last_decision'] && @review['last_decision']['reviewer']
+      div.notice
+        strong
+          | Last decision:&#32;
+        = "#{@review['last_decision']['status']} by #{@review['last_decision']['reviewer']}"
+        | &#32;on #{@review['last_decision']['decided_at']}
     - if @review['status'] == 'pending' && !@decided
       form.decide action="/editor/#{@review['token']}/#{@review['doi']}" method="post" onsubmit="return working(event.submitter)"
         - if @record_gone
@@ -164,6 +172,12 @@ html[lang="en"]
             | the record this review is about has been deleted, so there are no
             |  bytes to accept. You can reject the submission, and the authors can
             |  deposit the paper again.
+        label for="reviewer"
+          strong
+            | Your name&#32;
+          | — recorded with the decision, and shown to the board; the submitter is not told
+          |  who answered.
+        input#reviewer name="reviewer" type="text" required="required" size="32" placeholder="who is deciding" value=(@review['last_decision'] && @review['last_decision']['reviewer'])
         label for="comment"
           strong
             | Comment for the record (optional, sent with the decision)
@@ -194,6 +208,11 @@ html[lang="en"]
         - if @review['status'] != 'pending' && @review['can_redecide']
           form action="/editor/#{@review['token']}/#{@review['doi']}" method="post" onsubmit="return working(event.submitter)"
             input type="hidden" name="replace" value="1"
+            label for="reviewer"
+              strong
+                | Your name&#32;
+              | — recorded with the decision, and shown to the board
+            input#reviewer name="reviewer" type="text" required="required" size="32" placeholder="who is deciding" value=(@review['last_decision'] && @review['last_decision']['reviewer'])
             label for="comment"
               strong
                 | Change this decision (replaces #{@review['status']}, which stays in the history)

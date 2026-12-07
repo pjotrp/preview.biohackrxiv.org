@@ -184,9 +184,10 @@ class BHXIV < Sinatra::Base
       raise CommandError, "xiv-publish did not return JSON: #{e.message}"
     end
 
-    def review_decision_mail(token, decision, comment, base_url, replace: false)
+    def review_decision_mail(token, decision, comment, base_url, replace: false, reviewer: nil)
       command = ['xiv-publish', 'review-decide', token.to_s, decision.to_s,
                  '--comment', comment.to_s, '--base-url', base_url.to_s]
+      command += ['--reviewer', reviewer.to_s] if reviewer && !reviewer.to_s.strip.empty?
       command << '--replace' if replace
       # An acceptance is also a public fact: when a ledger repository is configured
       # the tool records it there in the same call, so the page cannot report an
@@ -903,12 +904,20 @@ class BHXIV < Sinatra::Base
     halt 404, 'No such review.' if @review.nil?
     decision = params[:decision].to_s
     comment = params[:comment].to_s.strip
+    reviewer = params[:reviewer].to_s.strip
+    if reviewer.empty?
+      # A decision is somebody's: without a name there is a verdict and nobody who gave it,
+      # and the board's own record would be poorer than the mail that announced it.
+      @error = 'A decision needs your name: it is recorded with it, and the board is told.'
+      halt slim(:editor)
+    end
     unless %w[accept reject].include?(decision)
       @error = 'A decision has to be one of accept or reject.'
       halt slim(:editor)
     end
     decided, code = review_decision_mail(@review['token'], decision, comment, base_url,
-                                         replace: params[:replace].to_s == '1')
+                                         replace: params[:replace].to_s == '1',
+                                         reviewer: reviewer)
     case code
     when 0
       # The decided row replaces the stale one, so the page shows the status it just
