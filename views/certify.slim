@@ -18,6 +18,8 @@ html[lang="en"]
       | .done { background: #e8f5e8; border-left: 4px solid #4caf50; padding: 0.8em 1em; margin: 1.2em 0; }
       | .warn { background: #fff8e1; border-left: 4px solid #ffb300; padding: 0.8em 1em; margin: 1.2em 0; }
   body
+    - steps(current: 5, done: [1, 2, 3, 4], optional: true)
+    == slim(:_steps)
     div.bar
       == slim(:_logo)
       span.title

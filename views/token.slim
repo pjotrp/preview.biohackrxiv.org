@@ -28,6 +28,8 @@ html[lang="en"]
       | .warn { background: #fff8e1; border-left: 4px solid #ffb300; padding: 0.8em 1em; margin: 1.2em 0; font-size: 0.95em; }
       | .error { background: #fdecea; border-left: 4px solid #d93025; padding: 0.8em 1em; margin: 1.2em 0; font-family: monospace; white-space: pre-wrap; }
   body
+    - steps(current: 3, done: [1, 2])
+    == slim(:_steps)
     == slim(:_logo)
     .wrap
       h2

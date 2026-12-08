@@ -28,6 +28,8 @@ html[lang="en"]
       | body { overflow: hidden; }
       | iframe { display: block; width: 100%; height: calc(100vh - 84px); border: 0; }
   body
+    - steps(current: @result ? 4 : 2, done: (@result ? [1, 2, 3] : [1]))
+    == slim(:_steps)
     div.bar
       == slim(:_logo)
       span.title

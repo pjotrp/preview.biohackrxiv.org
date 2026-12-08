@@ -1,0 +1,49 @@
+/ Where the submitter is in the whole journey, on every page that is part of it.
+/
+/ Numbered circles joined by lines: done steps filled with a tick, the current one in the
+/ accent colour, the rest outlined.  The flow is five steps and it crosses three screens and
+/ two mails, which is exactly why it needs a map -- a person who has just deposited a paper has
+/ no way of knowing that asking the board to review it is a separate act, and no way of knowing
+/ whether anything is still expected of them.
+/
+/ Classes are namespaced (`is-done`, `is-now`): a bare `done` collided with the certify page's
+/ own `.done` box and painted the steps green.
+/
+/ Self-contained: inline CSS, no images, no fonts, nothing fetched -- the same rule as the rest
+/ of the service.
+style
+  | .flow { display: flex; align-items: flex-start; gap: 0; justify-content: space-between;
+  |         max-width: 60em; margin: 1.2em auto 1.6em; padding: 0 1em; font-family: sans-serif; }
+  | .flow .step { flex: 1; text-align: center; position: relative; }
+  | .flow .step::before { content: ""; position: absolute; top: 18px; left: -50%; width: 100%;
+  |         height: 2px; background: #dcdfe3; z-index: 0; }
+  | .flow .step:first-child::before { display: none; }
+  | .flow .step.is-done::before, .flow .step.is-now::before { background: #b5206e; }
+  | .flow .dot { width: 36px; height: 36px; line-height: 34px; border-radius: 50%;
+  |         border: 2px solid #dcdfe3; background: #fff; color: #9aa0a6; font-size: 15px;
+  |         font-weight: 600; margin: 0 auto 0.5em; position: relative; z-index: 1; }
+  | .flow .step.is-done .dot { background: #b5206e; border-color: #b5206e; color: #fff; }
+  | .flow .step.is-now .dot { background: #b5206e; border-color: #b5206e; color: #fff;
+  |         box-shadow: 0 0 0 4px rgba(181, 32, 110, 0.18); }
+  | .flow .label { font-size: 0.85em; line-height: 1.25; color: #5f6368; }
+  | .flow .step.is-now .label { color: #b5206e; font-weight: 600; }
+  | .flow .label small { font-size: 0.85em; color: #9aa0a6; }
+- labels = ['Repository', 'Render the PDF', 'Deposit it', 'Ask the board', 'Confirm e-mail']
+- current = @steps[:current].to_i
+- done = Array(@steps[:done]).map(&:to_i)
+div.flow
+  - labels.each_with_index do |label, index|
+    - number = index + 1
+    - state = number < current || done.include?(number) ? 'is-done' : (number == current ? 'is-now' : 'is-next')
+    div.step class=state
+      div.dot
+        - if state == 'is-done'
+          | ✓
+        - else
+          = number
+      div.label
+        = label
+        - if number == 5 && @steps[:optional]
+          br
+          small
+            | optional

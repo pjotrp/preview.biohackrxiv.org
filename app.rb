@@ -218,6 +218,14 @@ class BHXIV < Sinatra::Base
     # Reading is all the service does with the token table; the tool owns every
     # write to it, including the decision.
 
+    # Where in the journey a page is.  One list, because the five steps are the same five
+    # everywhere and a step that exists on one screen and not another is a map that lies.
+    STEPS = ['Repository', 'Render the PDF', 'Deposit it', 'Ask the board', 'Confirm e-mail'].freeze
+
+    def steps(current:, done: [], optional: true)
+      @steps = {current: current, done: done, optional: optional, labels: STEPS}
+    end
+
     # `token_arg` is how a token is handed to xiv-publish: after `--`, because a token can
     # begin with a dash and then every parser reads it as an option.  Tokens are minted with a
     # leading letter now, but the ones already in mailboxes are what they are.
@@ -667,6 +675,7 @@ class BHXIV < Sinatra::Base
     # work to the next visitor.
     @last_repo = request.cookies['last_repo'].to_s
     @last_render = request.cookies['last_render'].to_s
+    steps(current: 1)
     slim :index
   end
 
