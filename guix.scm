@@ -235,7 +235,28 @@
                   "\\DeclareUnicodeCharacter{03A5}{\\ensuremath{\\Upsilon}}\n"
                   "\\DeclareUnicodeCharacter{03A6}{\\ensuremath{\\Phi}}\n"
                   "\\DeclareUnicodeCharacter{03A8}{\\ensuremath{\\Psi}}\n"
-                    "\\DeclareUnicodeCharacter{03A9}{\\ensuremath{\\Omega}}\n")))))
+                    "\\DeclareUnicodeCharacter{03A9}{\\ensuremath{\\Omega}}\n"
+                  ;; Combining accents.  A .bib entry written `Kratochv{\'\\i}l' makes
+                  ;; pandoc emit a dotless i followed by U+0301, and pdfTeX cannot compose
+                  ;; a mark onto a letter that follows it: the paper failed at the
+                  ;; bibliography with "Unicode character (U+0301) not set up".  Declaring
+                  ;; them empty typesets the base letter and drops the accent -- visibly
+                  ;; plainer, and better than no paper; the precomposed character (Kratochvi
+                  ;; with an acute = U+00ED) typesets properly and is what the hint suggests.
+                  "\\DeclareUnicodeCharacter{0300}{}\n"
+                  "\\DeclareUnicodeCharacter{0301}{}\n"
+                  "\\DeclareUnicodeCharacter{0302}{}\n"
+                  "\\DeclareUnicodeCharacter{0303}{}\n"
+                  "\\DeclareUnicodeCharacter{0304}{}\n"
+                  "\\DeclareUnicodeCharacter{0306}{}\n"
+                  "\\DeclareUnicodeCharacter{0307}{}\n"
+                  "\\DeclareUnicodeCharacter{0308}{}\n"
+                  "\\DeclareUnicodeCharacter{030A}{}\n"
+                  "\\DeclareUnicodeCharacter{030B}{}\n"
+                  "\\DeclareUnicodeCharacter{030C}{}\n"
+                  "\\DeclareUnicodeCharacter{0323}{}\n"
+                  "\\DeclareUnicodeCharacter{0327}{}\n"
+                  "\\DeclareUnicodeCharacter{0328}{}\n")))))
           (add-after 'install 'wrap
             (lambda* (#:key inputs outputs #:allow-other-keys)
               (let ((out (assoc-ref outputs "out")))

@@ -137,7 +137,11 @@ module Preview
     # classify answers {code, detail} for a renderer's failure output.  The detail keeps the
     # whole output: an assistant can read it, and a person can paste it into a bug report.
     def self.classify(output)
-      text = output.to_s
+      # What a renderer writes is bytes, and a paper may carry Latin-1 or a byte that is not
+      # text at all.  A String tagged US-ASCII (which is what `Open3` hands back when the
+      # process has no locale) raises "invalid byte sequence in US-ASCII" the moment a regexp
+      # touches it -- so the text is made valid UTF-8 here, once, before anything looks at it.
+      text = output.to_s.dup.force_encoding(Encoding::UTF_8).scrub
       code = CLASSIFIERS.find { |_code, pattern| text =~ pattern }&.first || 'render_failed'
       # The same keys `fetch` answers with, so a caller never has to know which of the two
       # produced the words it is printing.

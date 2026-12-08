@@ -346,6 +346,36 @@ class SingleFlightTest < RendererTest
   end
 end
 
+# A paper can contain bytes that are not text: Latin-1 in a title, a stray 0x80 from an old
+# tool.  A String tagged US-ASCII -- what Open3 returns when the process has no locale, which
+# is exactly the container -- raises "invalid byte sequence in US-ASCII" the moment a regexp
+# touches it.  Production found this with a real repository; these are the two places it could
+# happen.
+class InvalidBytesTest < RendererTest
+  BYTES = "! LaTeX Error: caf\xC3\xA9 \xFF\xFE not text at all"
+
+  def test_classify_survives_output_that_is_not_text
+    # US-ASCII is what the container's Open3 hands back; force it here whatever the locale.
+    text = BYTES.dup.force_encoding(Encoding::US_ASCII)
+    result = Preview::Problems.classify(text)
+    assert_equal 'render_failed', result['code']
+    assert result['detail'].valid_encoding?, 'the detail must be valid text: it goes in a mail'
+    assert_equal Encoding::UTF_8, result['detail'].encoding
+  end
+
+  def test_a_renderer_that_writes_invalid_bytes_is_still_classified
+    repo = repository
+    noisy = File.join(@dir, 'gen-pdf-noisy')
+    # \377 is a byte no encoding accepts; the render fails, and its output must not crash us.
+    File.write(noisy, "#!/bin/sh\nprintf 'caf\\303\\251 \\377\\376 no good\\n'\nexit 1\n")
+    File.chmod(0o755, noisy)
+    result = Preview::Renderer.new(tmpdir: @dir, command: noisy, resolver: LOCAL).call(repo)
+    refute result.ok
+    assert_equal 'render_failed', result.code
+    assert result.detail.valid_encoding?, 'the detail must survive a mail and a JSON answer'
+  end
+end
+
 class RepositoryTest < RendererTest
   def test_a_repository_without_paper_md_is_refused_before_rendering
     repo = repository(name: 'no-paper', paper: false)

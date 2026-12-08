@@ -296,7 +296,7 @@ module Preview
             reader.join(5)
             return [output << reader.value.to_s << "\n[stopped after #{timeout}s]", false]
           end
-          output << reader.value.to_s
+          output << utf8(reader.value)
           status = thread.value
           [output, status.success?]
         rescue StandardError => error
@@ -308,6 +308,13 @@ module Preview
       ["could not run #{command.first}: #{error.class}: #{error.message}", false]
     ensure
       @last_render_seconds = (Time.now - started).round(1) if started
+    end
+
+    # A child's output is bytes: a paper may contain Latin-1, or a byte that is not text at
+    # all.  Everything downstream -- the classifier, the log, the mail, the JSON -- is text,
+    # so the bytes are made valid UTF-8 once, here, where they arrive.
+    def utf8(output)
+      output.to_s.dup.force_encoding(Encoding::UTF_8).scrub
     end
 
     # kill_group asks politely, then insists: a process that ignores TERM must not outlive
@@ -333,12 +340,26 @@ module Preview
     # cannot see anything wrong with the line it names.
     INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/.freeze
 
+    # A combining mark is not a character that can be typed: `e' + U+0301 is one letter to a
+    # text engine and two code points to LaTeX, which typesets neither.  NFC composes the
+    # pairs that have a single code point (e+acute becomes e-acute, and pdfTeX knows that
+    # one); what has no precomposed form -- a dotless i with an acute, say -- is a mark over
+    # a letter LaTeX has no glyph for, and is dropped rather than failing the whole paper.
+    COMBINING = /[\u0300-\u036F]/.freeze
+
     def strip_invisible_characters(path)
       text = File.read(path, encoding: 'UTF-8')
-      cleaned = text.gsub(INVISIBLE, '')
+      composed = text.unicode_normalize(:nfc)
+      cleaned = composed.gsub(INVISIBLE, '').gsub(COMBINING, '')
       return if cleaned == text
       File.write(path, cleaned)
-      log("removed #{text.length - cleaned.length} invisible character(s) from #{path}")
+      if composed != text
+        log("composed accents in #{text.length - composed.length} place(s) in #{path}")
+      end
+      if cleaned.length < composed.length
+        log("dropped #{composed.length - cleaned.length} invisible or combining " \
+            "character(s) from #{path}")
+      end
     end
 
     # Single flight: a key being rendered right now is worth waiting for.
