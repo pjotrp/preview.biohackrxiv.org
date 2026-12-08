@@ -18,7 +18,7 @@ html[lang="en"]
       | .done { background: #e8f5e8; border-left: 4px solid #4caf50; padding: 0.8em 1em; margin: 1.2em 0; }
       | .warn { background: #fff8e1; border-left: 4px solid #ffb300; padding: 0.8em 1em; margin: 1.2em 0; }
   body
-    - steps(current: 5, done: [1, 2, 3, 4], optional: true)
+    - steps(current: 5, done: [1, 2, 3, 4])
     == slim(:_steps)
     div.bar
       == slim(:_logo)
@@ -47,8 +47,6 @@ html[lang="en"]
           |  address works, submit the paper again — the receipt will carry a fresh link.
       - else
         h2 Confirm that this address works
-        p.lead
-          | Confirming is optional, and nothing waits for it.
         p
           | The paper you submitted has an address on it that we cannot see: only the
           |  editorial board can, and only to write to you. This page lets you tell them it

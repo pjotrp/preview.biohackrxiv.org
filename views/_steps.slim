@@ -27,8 +27,7 @@ style
   |         box-shadow: 0 0 0 4px rgba(181, 32, 110, 0.18); }
   | .flow .label { font-size: 0.85em; line-height: 1.25; color: #5f6368; }
   | .flow .step.is-now .label { color: #b5206e; font-weight: 600; }
-  | .flow .label small { font-size: 0.85em; color: #9aa0a6; }
-- labels = ['Repository', 'Render the PDF', 'Deposit it', 'Ask the board', 'Confirm e-mail']
+- labels = ['Git repository', 'Render PDF', 'Deposit', 'Submit', 'Confirm e-mail']
 - current = @steps[:current].to_i
 - done = Array(@steps[:done]).map(&:to_i)
 div.flow
@@ -43,7 +42,3 @@ div.flow
           = number
       div.label
         = label
-        - if number == 5 && @steps[:optional]
-          br
-          small
-            | optional
