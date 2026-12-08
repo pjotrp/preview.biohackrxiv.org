@@ -32,15 +32,18 @@ require_relative 'problems'
 module Preview
   Result = Struct.new(:ok, :id, :repository, :paper_md, :paper_dir, :pdf_path, :seconds,
                       :started_at, :commit, :cached, :code, :message, :hint, :detail,
-                      :bytes, keyword_init: true) do
+                      :bytes, :problem, keyword_init: true) do
     def failure?
       !ok
     end
 
-    # as_problem is the shape lib/problems.rb defines and the API answers with.
+    # as_problem is the shape lib/problems.rb defines and the API answers with.  It carries the
+    # words this Result was *classified* with, not a fresh lookup by code: the classifier can
+    # add what a table cannot know -- which character LaTeX refused, for instance -- and the
+    # page and the JSON must not disagree about it.
     def as_problem(extra = {})
-      Problems.problem(code || 'render_failed',
-                       {repository: repository, detail: detail}.merge(extra))
+      words = problem || Problems.problem(code || 'render_failed')
+      words.merge(repository: repository, detail: detail).merge(extra)
     end
   end
 
@@ -270,7 +273,7 @@ module Preview
                    : Problems.classify(output)
       Result.new(ok: false, id: id, repository: repository, paper_md: paper_md,
                  code: words['code'], message: words['message'],
-                 hint: words['hint'], detail: words['detail'])
+                 hint: words['hint'], detail: words['detail'], problem: words)
     end
 
     # run captures the command's combined output and answers [output, success].  It is the

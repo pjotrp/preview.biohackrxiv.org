@@ -51,12 +51,15 @@ module Preview
                      'biohackathon_location and git_url. See ' \
                      'https://github.com/biohackrxiv/publication-template for a working one.'
       },
-      'latex_unicode' => {
-        'message' => 'The paper contains a character LaTeX cannot typeset.',
-        'hint'    => 'Write the mathematics with LaTeX commands (\\geq for ≥, \\leq for ≤, ' \
-                     '\\mu for μ) or as plain ASCII (>=). Invisible characters pasted from ' \
-                     'Word or from a PDF are removed for you; visible symbols are not.'
-      },
+        'latex_unicode' => {
+          'message' => 'The paper contains a character LaTeX cannot typeset.',
+          'hint'    => 'Write the mathematics with LaTeX commands (\\geq for ≥, \\leq for ≤, ' \
+                       '\\mu for μ) or as plain ASCII (>=). An accent written as a combining ' \
+                       'mark (a letter followed by U+0300-U+036F) cannot be composed by pdfTeX: ' \
+                       'write the precomposed character (í, é, ü) or the plain letter. ' \
+                       'Invisible characters pasted from Word or from a PDF are removed for ' \
+                       'you; visible symbols are not.'
+        },
       'latex_undefined' => {
         'message' => 'The paper uses a LaTeX command that is not defined.',
         'hint'    => 'A command from a package the template does not load. Use the commands ' \
@@ -134,6 +137,25 @@ module Preview
       ['render_failed',    /(! LaTeX Error|Error producing PDF|Failed to generate)/]
     ].freeze
 
+    # The character LaTeX refused, named in the message.  "A character LaTeX cannot typeset"
+    # leaves an author hunting through thirty-nine pages; the code point and the character
+    # itself is all they need -- and it is what tells us which line belongs in the template's
+    # mapping table next.
+    UNICODE_IN_OUTPUT = /Unicode character (.{1,6}?) \((U\+[0-9A-Fa-f]{4,6})\) not set up/
+
+    def self.named_character(text)
+      match = UNICODE_IN_OUTPUT.match(text)
+      return {} unless match
+      character = match[1].to_s.strip
+      codepoint = match[2].to_s.upcase
+      {
+        'character' => character,
+        'codepoint' => codepoint,
+        'message' => "The paper contains a character LaTeX cannot typeset: #{codepoint}" \
+                     "#{character.empty? ? '' : " (#{character})"}."
+      }
+    end
+
     # classify answers {code, detail} for a renderer's failure output.  The detail keeps the
     # whole output: an assistant can read it, and a person can paste it into a bug report.
     def self.classify(output)
@@ -145,7 +167,9 @@ module Preview
       code = CLASSIFIERS.find { |_code, pattern| text =~ pattern }&.first || 'render_failed'
       # The same keys `fetch` answers with, so a caller never has to know which of the two
       # produced the words it is printing.
-      fetch(code).merge('code' => code.to_s, 'detail' => text.strip)
+      words = fetch(code).merge('code' => code.to_s, 'detail' => text.strip)
+      words.merge!(named_character(text)) if code == 'latex_unicode'
+      words
     end
 
     # fetch returns the entry for a code, and never nil: an unknown code is still answered

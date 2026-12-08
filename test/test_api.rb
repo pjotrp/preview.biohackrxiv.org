@@ -154,3 +154,32 @@ class BudgetTest < Minitest::Test
     end
   end
 end
+
+# "A character LaTeX cannot typeset" is not something an author can act on; the code point
+# and the character itself is.  It is also the line we add to the template's mapping table,
+# so a service that names it turns each new paper into a five-minute fix.
+class NamedCharacterTest < Minitest::Test
+  OUTPUT = "! LaTeX Error: Unicode character \u0301 (U+0301) not set up for use with LaTeX."
+
+  def test_the_message_names_the_character_that_failed
+    words = Preview::Problems.classify(OUTPUT)
+    assert_equal 'latex_unicode', words['code']
+    assert_equal 'U+0301', words['codepoint']
+    assert_equal "\u0301", words['character']
+    assert_includes words['message'], 'U+0301'
+  end
+
+  def test_a_character_that_is_not_text_is_still_named
+    # Some papers carry bytes with no glyph at all; the message must not break on them.
+    words = Preview::Problems.classify(
+      "Unicode character \xFF (U+00FF) not set up for use with LaTeX")
+    assert_equal 'U+00FF', words['codepoint']
+    assert words['message'].valid_encoding?
+  end
+
+  def test_the_hint_says_what_to_write_instead_of_a_combining_mark
+    hint = Preview::Problems.fetch('latex_unicode')['hint']
+    assert_includes hint, 'U+0300-U+036F'
+    assert_includes hint, 'precomposed'
+  end
+end
