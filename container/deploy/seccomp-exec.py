@@ -172,6 +172,20 @@ def respond(listener_fd, notif_id, allow):
 INTERPRETERS = {"python", "python3", "python3.12", "ruby", "perl", "bash",
                 "sh", "texlua", "luatex"}
 
+#: Options that make an interpreter take its program from somewhere other than
+#: a file we can inspect -- command line, stdin, a module.
+CODE_FROM_ARGV = {"-c", "-e", "-E", "-m", "-i", "--", "-", "-"}
+
+
+def _store_script(args):
+    """True when ARGS (the interpreter's arguments) name a script in the store."""
+    if not args:
+        return False
+    script = args[0]
+    if script in CODE_FROM_ARGV:
+        return False
+    return os.path.realpath(script).startswith("/gnu/store/")
+
 
 def supervise(listener_fd, allow_first, allow_names, deny_names, child_pid,
               store_only=False):
@@ -221,8 +235,15 @@ def supervise(listener_fd, allow_first, allow_names, deny_names, child_pid,
                                  or os.path.realpath(path).startswith("/gnu/store/")):
             decision = False
             why = "not a store path"
-        elif (store_only and base in INTERPRETERS and script
-              and not os.path.realpath(script).startswith("/gnu/store/")):
+        elif store_only and base in INTERPRETERS and not _store_script(argv[1:]):
+            # An interpreter needs a store *script* to run.  Without one it has
+            # other ways to be handed code: no argument at all reads the program
+            # from stdin (`echo 'code' | python3`), and -c/-e/-m/-i take it on
+            # the command line.  Measured: with only the argv[1] check, an
+            # allowed shell could do `echo 'print(1)' | python3` and it ran.
+            decision = False
+            why = ("interpreter without a store script (%s)"
+                   % (" ".join(argv[1:3]) or "none"))
             # The residual the noexec mount cannot see: the interpreter is a
             # store program, but the *script* it is being handed is an
             # intruder's, written into a directory the service may read.
