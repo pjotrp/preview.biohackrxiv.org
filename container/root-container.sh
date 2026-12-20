@@ -32,6 +32,16 @@ NAME=bhxiv-container
 # the database in the image.
 PREVIEW_DATA=${PREVIEW_DATA:-/srv/preview}
 
+# How the host's data reaches the container: rw shares it (today's shape, state
+# survives a rebuild), ro exposes it read-only at /srv/preview-ro, ephemeral
+# mounts neither and the service starts empty.  The matching noexec tmpfs for
+# /tmp and /var/lib/preview belongs in bhxiv-container.scm (it is not there yet:
+# the definition side of this switch was reverted with the service-sandbox
+# change, so ro/ephemeral currently only decide the mount, not the mount
+# options).
+PREVIEW_DATA_MODE=${PREVIEW_DATA_MODE:-rw}
+export PREVIEW_DATA_MODE
+
 # Secrets: SMTP_*, GH_TOKEN, LEDGER_PATH, PREVIEW_BASE_URL.  Bind-mounted read-only
 # and sourced by the service; never in the store, never in this repository.
 PREVIEW_ENV=${PREVIEW_ENV_DIR:-/etc/preview}
@@ -41,8 +51,22 @@ PREVIEW_ENV=${PREVIEW_ENV_DIR:-/etc/preview}
 export PREVIEW_PORT=${PREVIEW_PORT:-9292}
 
 flags() {
-	printf '%s' "--share=$PREVIEW_DATA=/var/lib/preview"
-	printf ' %s' "--expose=$PREVIEW_ENV=/etc/preview"
+	case $PREVIEW_DATA_MODE in
+	rw)
+		printf '%s' "--share=$PREVIEW_DATA=/var/lib/preview" ;;
+	ro)
+		printf '%s' "--expose=$PREVIEW_DATA=/srv/preview-ro" ;;
+	ephemeral)
+		: ;;
+	*)
+		echo "root-container.sh: unknown PREVIEW_DATA_MODE=$PREVIEW_DATA_MODE" >&2
+		exit 1 ;;
+	esac
+	# The secrets are read-only in every mode, and optional: a container started
+	# only to look at runs without mail and without a ledger.
+	if [ -d "$PREVIEW_ENV" ]; then
+		printf ' %s' "--expose=$PREVIEW_ENV=/etc/preview"
+	fi
 }
 
 # A path that exists for *us* is not necessarily a path the daemon can see: when this
@@ -64,8 +88,20 @@ host_visible() {
 
 check_paths() {
 	status=0
-	for path in "$PREVIEW_DATA" "$PREVIEW_ENV"; do
+	# In ro/ephemeral mode there is no data mount to get wrong; the environment
+	# directory is optional everywhere.
+	if [ "$PREVIEW_DATA_MODE" = "ephemeral" ]; then
+		set -- "$PREVIEW_ENV"
+	else
+		set -- "$PREVIEW_DATA" "$PREVIEW_ENV"
+	fi
+	for path in "$@"; do
 		if [ ! -d "$path" ]; then
+			if [ "$path" = "$PREVIEW_ENV" ]; then
+				echo "root-container.sh: $path does not exist: the container will" >&2
+				echo "  run without mail, without a ledger token and without GitHub." >&2
+				continue
+			fi
 			echo "root-container.sh: $path does not exist" >&2
 			echo "  Guix would drop the mount without a word, and the container" >&2
 			echo "  would boot without its data or its configuration." >&2
@@ -83,8 +119,10 @@ check_paths() {
 	esac
 	done
 	[ "$status" -eq 0 ] || exit 1
-	# The service writes these; make sure the host user can have them created.
-	mkdir -p "$PREVIEW_DATA/work" "$PREVIEW_DATA/state"
+	if [ "$PREVIEW_DATA_MODE" = "rw" ]; then
+		# The service writes these; make sure the host user can have them created.
+		mkdir -p "$PREVIEW_DATA/work" "$PREVIEW_DATA/state"
+	fi
 }
 
 case ${1:-} in
