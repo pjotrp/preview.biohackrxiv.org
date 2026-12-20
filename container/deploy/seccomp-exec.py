@@ -209,6 +209,14 @@ def supervise(listener_fd, allow_first, allow_names, deny_names, child_pid,
         if seen == 0 and allow_first:
             decision = True
             why = "first exec (the service itself)"
+        elif allow_names and (base in allow_names or path in allow_names):
+            # An explicitly named helper wins over the interpreter rule: a
+            # service that shells out through backticks passes `sh -c ...`, and
+            # the script is the whole point.  What it launches is still checked
+            # (an interpreter inside it needs a store script), which is where
+            # `python3 /tmp/x.py` is refused.
+            decision = True
+            why = "named helper"
         elif store_only and not (path.startswith("/gnu/store/")
                                  or os.path.realpath(path).startswith("/gnu/store/")):
             decision = False

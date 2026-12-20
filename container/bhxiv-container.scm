@@ -77,6 +77,25 @@
 ;; is cheap and cached; lying is not.
 (define %port (or (getenv "PREVIEW_PORT") "9292"))
 
+;; sshd's port is a build parameter for the same reason the web port is: the
+;; banner names it, so two instances cannot describe themselves wrongly.
+(define %ssh-port (or (getenv "PREVIEW_SSH_PORT") "2224"))
+
+;; How the host's data reaches the service (see root-container.sh):
+;;   rw         --share of the host directory (state survives a rebuild)
+;;   ro         the host directory exposed read-only; everything the service
+;;              writes goes to a tmpfs
+;;   ephemeral  no host mount at all: the service starts empty
+;; ro and ephemeral also put /tmp and /var/lib/preview on noexec tmpfs, so a
+;; binary an intruder brings cannot be run by path.
+(define %data-mode (or (getenv "PREVIEW_DATA_MODE") "rw"))
+
+(define %tmpfs-options "size=4G")
+
+;; noexec is a mount *flag*: as an `-o ...noexec' option mount(2) answers EINVAL
+;; and the container does not boot.
+(define %tmpfs-flags '(no-exec no-suid no-dev))
+
 ;; The uid the service runs as *inside* the container, which is also the uid its
 ;; files carry on the host: the bind mount is shared, so the two numbers have to be
 ;; the same person.  They are not, unless we say so -- the container's root is not the
@@ -94,7 +113,8 @@
 (define %bhxiv-gid (string->number (or (getenv "BHXIV_GID") (number->string %bhxiv-uid))))
 
 (define %banner
-  (string-append "bhxiv-container -- BioHackrXiv preview service (web :" %port ", ssh :2224)
+  (string-append "bhxiv-container -- BioHackrXiv preview service (web :" %port
+                 ", ssh :" %ssh-port ", data :" %data-mode ")
 This is a container, not the host.  The submissions database and the ledger live on
 the host, bind-mounted at /var/lib/preview; secrets come from /etc/preview/env.
 The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
@@ -136,6 +156,20 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
 ;;; /etc/preview/env (host file, not in the store) can be sourced first.  A missing
 ;;; env file is not an error: the service comes up without mail and without a ledger
 ;;; token, which is what a container started only to look at should do.
+;; The two supervisors, from this repository (a copy, so deploying this
+;; container needs one checkout).  landlock-exec confines paths -- execute store
+;; items only, write only the workdir, /tmp and /dev -- and seccomp-exec decides
+;; on argv, so an interpreter may only run a script that is a store path.
+(define %landlock-exec
+  (local-file (or (getenv "LANDLOCK_EXEC")
+                  (string-append (or (getenv "PREVIEW_ROOT") "..")
+                                 "/container/deploy/landlock-exec.py"))))
+
+(define %seccomp-exec
+  (local-file (or (getenv "SECCOMP_EXEC")
+                  (string-append (or (getenv "PREVIEW_ROOT") "..")
+                                 "/container/deploy/seccomp-exec.py"))))
+
 (define %preview-service
   (simple-service
    'preview-web
@@ -170,7 +204,33 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
                            "PREVIEW_HOST=${PREVIEW_HOST:-0.0.0.0} "
                            "XDG_STATE_HOME=${XDG_STATE_HOME:-/var/lib/preview/state}; "
                            "mkdir -p \"$PREVIEW_WORKDIR\" \"$XDG_STATE_HOME\"; "
-                           "exec " #$(profile-bin "preview-web")))
+                           "exec " #$(file-append python "/bin/python3") " "
+                           #$%seccomp-exec
+                           " --allow-first --store-only"
+                           ;; The renderer shells out through backticks
+                           ;; (`sh -c 'cd ... && gen-pdf ...'`), so a shell has to
+                           ;; be allowed; an interpreter *it* launches still has
+                           ;; to be running a store script.
+                           " --allow-name sh --allow-name bash -- "
+                           #$(file-append python "/bin/python3") " "
+                           #$%landlock-exec
+                           ;; EXECUTE: store items only, never the writable
+                           ;; /gnu/store directory.  WRITE: the data dir, /tmp
+                           ;; (TeX and gen-pdf scratch; noexec) and /dev/null.
+                           ;; READ: /proc and the specific /etc files a
+                           ;; TLS/name lookup needs -- never /etc/preview, which
+                           ;; holds the SMTP and ledger secrets.
+                           " --allow-exec-dir /gnu/store"
+                           " --allow-rw /var/lib/preview"
+                           " --allow-rw /tmp --allow-rw /dev"
+                           " --allow-ro /proc"
+                           " --allow-ro /etc/ssl --allow-ro /etc/pki"
+                           " --allow-ro /etc/resolv.conf --allow-ro /etc/hosts"
+                           " --allow-ro /etc/nsswitch.conf --allow-ro /etc/services"
+                           " --allow-ro /etc/localtime --allow-ro /etc/passwd"
+                           " --allow-ro /etc/group --allow-ro /etc/gitconfig"
+                           " -- "
+                           #$(profile-bin "preview-web")))
                     #:user "bhxiv"
                     #:group "bhxiv"
                     #:log-file "/var/log/preview-web.log"))
@@ -191,11 +251,29 @@ output is in /var/log/preview-web.log.
   (bootloader (bootloader-configuration
                (bootloader grub-bootloader)
                (targets '("/dev/sdX"))))
-  (file-systems (cons (file-system
-                        (device (file-system-label "does-not-matter"))
-                        (mount-point "/")
-                        (type "ext4"))
-                      %base-file-systems))
+  (file-systems
+   (append
+    (list (file-system
+            (device (file-system-label "does-not-matter"))
+            (mount-point "/")
+            (type "ext4")))
+    (list (file-system
+            (device "tmpfs")
+            (mount-point "/tmp")
+            (type "tmpfs")
+            (options %tmpfs-options)
+            (flags %tmpfs-flags)
+            (needed-for-boot? #t)))
+    (if (string=? %data-mode "rw")
+        '()
+        (list (file-system
+                (device "tmpfs")
+                (mount-point "/var/lib/preview")
+                (type "tmpfs")
+                (options %tmpfs-options)
+                (flags %tmpfs-flags)
+                (needed-for-boot? #t))))
+    %base-file-systems))
 
   ;; PID 1 with the self-pipe signal variant, as the genenetwork containers do: the
   ;; stock shepherd relies on signals a container's PID 1 does not always get.
@@ -292,7 +370,8 @@ output is in /var/log/preview-web.log.
                                                 "\tdirectory = /var/lib/preview/ledger\n"))))))
     ;; sshd on 2224 with the pinned keys, and the banner in the two places sshd and
     ;; a login shell read it.
-    (container-ssh-service #:port-number 2224 #:banner %banner)
+    (container-ssh-service #:port-number (string->number %ssh-port)
+                           #:banner %banner)
     (list
      ;; In a container the stock sysctl service (walks /etc/sysctl.d) and udev
      ;; (coldplug on the static /dev the runtime sets up) hang the boot:
