@@ -188,7 +188,7 @@ def _store_script(args):
 
 
 def supervise(listener_fd, allow_first, allow_names, deny_names, child_pid,
-              store_only=False):
+              store_only=False, allow_paths=frozenset(), audit=False):
     seen = 0
     while True:
         # The listener fd stays readable-blocking after the tree is gone, so the
@@ -220,9 +220,25 @@ def supervise(listener_fd, allow_first, allow_names, deny_names, child_pid,
         script = ""
         if len(argv) > 1:
             script = argv[1]
+        real = os.path.realpath(path)
+        if audit:
+            sys.stderr.write("AUDIT exec %s argv=%s\n" % (real, argv[:3]))
+            sys.stderr.flush()
         if seen == 0 and allow_first:
             decision = True
             why = "first exec (the service itself)"
+        elif allow_paths and (real in allow_paths or path in allow_paths):
+            # The allow-list the deployment actually wants: these exact
+            # programs, and for an interpreter, only with a store script.
+            if base in INTERPRETERS and not _store_script(argv[1:]):
+                decision = False
+                why = "allow-listed interpreter without a store script"
+            else:
+                decision = True
+                why = "on the allow-list"
+        elif audit:
+            decision = True
+            why = "audit (would be refused by an allow-list)"
         elif allow_names and (base in allow_names or path in allow_names):
             # An explicitly named helper wins over the interpreter rule: a
             # service that shells out through backticks passes `sh -c ...`, and
@@ -272,6 +288,8 @@ def supervise(listener_fd, allow_first, allow_names, deny_names, child_pid,
 def main(argv):
     allow_first = False
     store_only = False
+    audit = False
+    allow_paths = set()
     allow_names, deny_names = set(), set()
     args = list(argv[1:])
     while args:
@@ -284,6 +302,14 @@ def main(argv):
             deny_names.add(args.pop(0))
         elif arg == "--store-only":
             store_only = True
+        elif arg == "--audit":
+            # Allow everything, but log every exec with its resolved path: this
+            # is how the allow-list gets built from evidence instead of a guess.
+            # Run the service through its work, grep "AUDIT" out of the log, and
+            # put the paths in --allow-exec-path.
+            audit = True
+        elif arg == "--allow-exec-path":
+            allow_paths.add(args.pop(0))
         elif arg == "--":
             break
         else:
@@ -314,7 +340,7 @@ def main(argv):
     parent_sock.close()
     try:
         supervise(listener, allow_first, allow_names, deny_names, pid,
-                  store_only=store_only)
+                  store_only=store_only, allow_paths=allow_paths, audit=audit)
     finally:
         try:
             os.waitpid(pid, 0)
