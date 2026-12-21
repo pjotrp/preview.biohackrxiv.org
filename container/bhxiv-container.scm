@@ -206,12 +206,11 @@ The definition is preview.biohackrxiv.org/container/bhxiv-container.scm
                            "mkdir -p \"$PREVIEW_WORKDIR\" \"$XDG_STATE_HOME\"; "
                            "exec " #$(file-append python "/bin/python3") " "
                            #$%seccomp-exec
-                           " --allow-first --store-only"
-                           ;; The renderer shells out through backticks
-                           ;; (`sh -c 'cd ... && gen-pdf ...'`), so a shell has to
-                           ;; be allowed; an interpreter *it* launches still has
-                           ;; to be running a store script.
-                           " --allow-name sh --allow-name bash -- "
+                           ;; AUDIT: allow everything, log every exec with its
+                           ;; resolved path and argv.  This run exists to build
+                           ;; the --allow-exec-path list from evidence; switch
+                           ;; back to the allow-list once it is harvested.
+                           " --allow-first --audit -- "
                            #$(file-append python "/bin/python3") " "
                            #$%landlock-exec
                            ;; EXECUTE: store items only, never the writable
